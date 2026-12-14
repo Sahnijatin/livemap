@@ -22,8 +22,8 @@ export function PanelHandle({ panel }: { panel: Panel }) {
   /** A drag: where it started, the layout it started from, and the layout it draws now (not stored until it ends). */
   const g = useRef<{ x: number; d: number; from: PanelLayout; draft: PanelLayout } | null>(null);
 
-  /** The layout with this panel at `w`, from `layout` as drawn now. */
-  const sized = (layout: PanelLayout, w: number | null): PanelLayout => {
+  /** The layout with this panel at `w`, from `layout` (the stored one by default). */
+  const sized = (w: number | null, layout = useStore.getState().layout): PanelLayout => {
     const s = useStore.getState();
     // A handle change that moves a panel ends the widened state, without a restore: a widened inspector on screen
     // keeps the width it is drawn at; hidden, or shown by a peek (at its normal width), it keeps its own. The box is
@@ -33,18 +33,17 @@ export function PanelHandle({ panel }: { panel: Panel }) {
     const base = wide && shown.wide && !shown.collapsed.inspector ? { ...l.w, inspector: fit.inspector } : l.w;
     return { ...l, w: { ...base, [panel]: w }, last: panel, at: s.dock.width };
   };
-  const set = (w: number | null) => useStore.getState().setLayout(sized(useStore.getState().layout, w));
-  /** The width to draw the panel at for `d` (within reach), or null when that is the width drawn now. */
-  const target = (v: Drawn, d: number): number | null => {
-    const t = Math.max(min, Math.min(v.reach[panel], Math.round(d)));
-    return t === v.fit[panel] ? null : t;
+  /**
+   * The layout with the panel drawn at `d` (within reach), from `layout` as drawn now (not at this render: several
+   * inputs can arrive before React renders); null when that is the width drawn now.
+   */
+  const draw = (d: number, layout = useStore.getState().layout): PanelLayout | null => {
+    const { fit: f, reach: r } = drawnOf({ ...useStore.getState(), layout });
+    const t = Math.max(min, Math.min(r[panel], Math.round(d)));
+    return t === f[panel] ? null : sized(t, layout);
   };
-  /** Keys: draws the panel at `d` and stores it; nothing happens (or is saved) when that is the width drawn now. */
-  const draw = (d: number) => {
-    // The drawn width now, not at this render: several keys can arrive before React renders.
-    const t = target(drawn(useStore.getState()), d);
-    if (t !== null) set(t);
-  };
+  /** Keys and a double-click store (and save) a layout; nothing happens when no width changes. */
+  const store = (l: PanelLayout | null) => { if (l) useStore.getState().setLayout(l); };
   const end = () => {
     const d = g.current;
     if (!d) return;
@@ -61,12 +60,11 @@ export function PanelHandle({ panel }: { panel: Panel }) {
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = (e.shiftKey ? 64 : 16) * dir;
-    // The drawn width now, not at this render (see draw).
     const { fit: f, reach: r } = drawn(useStore.getState());
-    if (e.key === 'ArrowRight') draw(f[panel] + step);
-    else if (e.key === 'ArrowLeft') draw(f[panel] - step);
-    else if (e.key === 'Home') draw(min);
-    else if (e.key === 'End') draw(r[panel]);
+    if (e.key === 'ArrowRight') store(draw(f[panel] + step));
+    else if (e.key === 'ArrowLeft') store(draw(f[panel] - step));
+    else if (e.key === 'Home') store(draw(min));
+    else if (e.key === 'End') store(draw(r[panel]));
     else if (e.key === 'Enter') setCollapsed(panel, true);
     else return;
     e.preventDefault();
@@ -85,10 +83,8 @@ export function PanelHandle({ panel }: { panel: Panel }) {
     const s = useStore.getState();
     // The layout changed under the drag (a panel shown or hidden, which Dock drew): go on from it.
     if (s.layout !== d.from) d.from = d.draft = s.layout;
-    const t = target(drawnOf({ ...s, layout: d.draft }), d.d + dir * (e.clientX - d.x));
-    if (t === null) return;
-    d.draft = sized(d.draft, t);
-    paintDraft(drawnOf({ ...s, layout: d.draft }));
+    const l = draw(d.d + dir * (e.clientX - d.x), d.draft);
+    if (l) paintDraft(drawnOf({ ...s, layout: (d.draft = l) }));
   };
 
   return (
@@ -110,19 +106,17 @@ export function PanelHandle({ panel }: { panel: Panel }) {
       onPointerCancel={end}
       onLostPointerCapture={end}
       // Back to the default width when a width is stored (which also ends the widened state); nothing otherwise.
-      onDoubleClick={() => { if (useStore.getState().layout.w[panel] !== null) set(null); }}
+      onDoubleClick={() => { if (useStore.getState().layout.w[panel] !== null) store(sized(null)); }}
     />
   );
 }
 
 /** A drag's widths, written where the store would put them: `.app`'s column widths and each handle's value and maximum. */
 function paintDraft({ fit, reach }: Drawn): void {
-  const app = document.querySelector<HTMLElement>('.app');
-  app?.style.setProperty('--left-w', `${fit.files}px`);
-  app?.style.setProperty('--right-w', `${fit.inspector}px`);
   for (const p of ['files', 'inspector'] as const) {
-    const h = document.querySelector<HTMLElement>(`[data-handle="${p}"]`);
-    h?.setAttribute('aria-valuenow', String(fit[p]));
-    h?.setAttribute('aria-valuemax', String(reach[p]));
+    document.querySelector<HTMLElement>('.app')?.style.setProperty(p === 'files' ? '--left-w' : '--right-w', `${fit[p]}px`);
+    const h = document.querySelector(`[data-handle="${p}"]`);
+    h?.setAttribute('aria-valuenow', `${fit[p]}`);
+    h?.setAttribute('aria-valuemax', `${reach[p]}`);
   }
 }

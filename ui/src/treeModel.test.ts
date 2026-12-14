@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { FileModel } from '@shared/types.js';
 import { file, sym, TIME_SCALE } from './fixtures';
+import { dict } from './dict';
 import {
   ROW_BUDGET, DIR_BATCH, ancestors, buildTree, chainOf, closedAbove, chainOpen, compareNames, dirActivity, loadTreeState, parseTreeState,
   saveTreeState, serializeTreeState, dirKey, moreKey, symKey, splitName, treeKey, visibleItems, type DirNode, type Item,
 } from './treeModel';
 
-const byPath = (list: FileModel[]): Record<string, FileModel> => Object.fromEntries(list.map(f => [f.path, f]));
+const byPath = (list: FileModel[]): Record<string, FileModel> => dict(Object.fromEntries(list.map(f => [f.path, f])));
 const tree = (paths: string[], q = '') => buildTree(byPath(paths.map(p => file(p))), q);
 const names = (n: DirNode) => [...n.dirs.map(d => `${d.name}/`), ...n.rows.map(r => r.file.path.slice(r.file.path.lastIndexOf('/') + 1))];
 const allOpen = () => true;

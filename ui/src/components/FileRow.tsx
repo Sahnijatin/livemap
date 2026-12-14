@@ -18,7 +18,7 @@ export function MidName({ name, kind = 'file', tailMax }: { name: string; kind?:
   return <span className="fn"><span>{head}</span>{tail && <span>{tail}</span>}</span>;
 }
 
-/** Test hook: called on every FileRow render. */
+/** Test hook: called on every FileRow render (with its path) and DirRow render (with its nav key). */
 export const rowRenderProbe: { fn: ((path: string) => void) | null } = { fn: null };
 
 export interface FileRowProps {

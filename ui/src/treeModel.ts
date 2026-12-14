@@ -2,6 +2,7 @@ import type { ChangeSummary, CodeSymbol, FileModel } from '@shared/types.js';
 import { LAYER_ORDER, layerOf, type Layer } from './layers';
 import { countSymbols, flattenSymbols, symbolTags, type SymbolTag } from './changes';
 import { baseName, dirName, type LiveBadge } from './recent';
+import { dict } from './dict';
 
 /** At this many files and above, folders start collapsed (only the top level shows); below, all start open. */
 export const BIG_PROJECT = 2000;
@@ -51,109 +52,37 @@ export const compareNames = (a: string, b: string): number => collator.compare(a
 
 const LAYER_INDEX = new Map(LAYER_ORDER.map((l, i) => [l, i]));
 
-/** A built folder tree, with what it was built from so the next build can reuse it (see buildTree). */
-export interface Tree { root: DirNode; layers: Layer[]; files: Record<string, FileModel>; q: string }
+/** A built folder tree, with what it was built from and its folders by path, so the next build can reuse it (see buildTree). */
+export interface Tree { root: DirNode; layers: Layer[]; files: Record<string, FileModel>; q: string; index: Map<string, DirNode> }
 
 /** Each built folder's layer tally (files per layer, in LAYER_ORDER), so an update recounts only changed folders. */
 const tallies = new WeakMap<DirNode, number[]>();
-/** Each built tree's folders by path. */
-const indexes = new WeakMap<DirNode, Map<string, DirNode>>();
-/** Above this many changed files, or a quarter of the project, a full rebuild is as cheap as an update. */
-const UPDATE_MAX = 256;
 
+const byName = (a: { name: string }, b: { name: string }): number => compareNames(a.name, b.name);
 const newDir = (path: string): DirNode => ({ path, name: baseName(path), dirs: [], rows: [], count: 0, layer: LAYER_ORDER[0] });
 
-/** The file's row under `q`, or null when the filter hides it (by path, or by symbol name, which keeps only the matching symbols). */
-function rowOf(file: FileModel, q: string): Row | null {
-  const meta = fileMeta(file);
-  let symbols = meta.flat;
-  let forceOpen = false;
-  if (q && !file.path.toLowerCase().includes(q)) {
-    const hits = meta.flat.filter(s => s.sym.name.toLowerCase().includes(q));
-    if (hits.length === 0) return null;
-    symbols = hits.map(s => ({ ...s, depth: 0 }));
-    forceOpen = true;
-  }
-  return { file, name: baseName(file.path), meta, symbols, forceOpen };
-}
-
-const layersOf = (root: DirNode): Layer[] => {
-  const t = tallies.get(root)!;
-  return LAYER_ORDER.filter((_, i) => t[i] > 0);
-};
-
 /**
- * The folder tree of the files that match `q`. Folders come first, then files, each in name order. Callers memoize it
- * by the files object, and pass the last tree as `prev`: a few changed files then update only their folders and those
- * above them, and every other folder (and row) is the same object as before. The result is the same as a full build.
+ * The folder tree of the files that match `q` (by path, or by symbol name, which keeps only the matching symbols).
+ * Folders come first, then files, each in name order. Callers memoize it by the files object, and pass the last tree
+ * as `prev`: when a few files changed (by object), only their folders and the folders above them are copied (`prev`
+ * is never changed) and recounted, and every other folder and row is the same object as before. A new filter, or
+ * many changed files, builds in full. Either way the result is the same. `files` is a dict (no prototype), as in the
+ * store.
  */
 export function buildTree(files: Record<string, FileModel>, q: string, prev?: Tree): Tree {
-  if (prev && prev.q === q) {
-    if (prev.files === files) return prev;
-    const next = update(prev, files, q);
-    if (next) return next;
+  if (prev?.q === q && prev.files === files) return prev;
+  let old = dict<FileModel>();
+  let index = new Map([['', newDir('')]]);
+  let changed = Object.keys(files);
+  if (prev?.q === q) {
+    // Past a quarter of the project, a full build is as cheap.
+    const diff = changed.filter(k => prev.files[k] !== files[k]);
+    for (const k in prev.files) if (!(k in files)) diff.push(k);
+    if (diff.length <= changed.length / 4) ({ files: old, index } = prev), (changed = diff);
   }
-  const root = newDir('');
-  const byPath = new Map<string, DirNode>([['', root]]);
-  const ensure = (path: string): DirNode => {
-    let n = byPath.get(path);
-    if (n) return n;
-    n = newDir(path);
-    byPath.set(path, n);
-    ensure(dirName(path)).dirs.push(n);
-    return n;
-  };
-  for (const file of Object.values(files)) {
-    const row = rowOf(file, q);
-    if (row) ensure(dirName(file.path)).rows.push(row);
-  }
-  finish(root);
-  indexes.set(root, byPath);
-  return { root, layers: layersOf(root), files, q };
-}
-
-/** Sorts a folder's children and fills in counts, tallies and dominant layers, bottom up. */
-function finish(n: DirNode): void {
-  for (const d of n.dirs) finish(d);
-  settle(n);
-}
-
-/** Sorts one folder's children and fills in its count, tally and dominant layer from its rows and (settled) subfolders. */
-function settle(n: DirNode): void {
-  n.dirs.sort((a, b) => compareNames(a.name, b.name));
-  n.rows.sort((a, b) => compareNames(a.name, b.name));
-  const tally = new Array<number>(LAYER_ORDER.length).fill(0);
-  let count = n.rows.length;
-  for (const r of n.rows) tally[LAYER_INDEX.get(r.meta.layer)!]++;
-  for (const d of n.dirs) {
-    const t = tallies.get(d)!;
-    count += d.count;
-    for (let i = 0; i < t.length; i++) tally[i] += t[i];
-  }
-  let best = 0;
-  for (let i = 1; i < tally.length; i++) if (tally[i] > tally[best]) best = i;
-  n.count = count;
-  n.layer = LAYER_ORDER[best];
-  tallies.set(n, tally);
-}
-
-/**
- * `prev` with the files that differ from `prev.files` (by object) replaced, added or removed. Only their folders and
- * the folders above them are copied (copy on write: `prev` is never changed) and settled again. Null when too many
- * files changed for an update to pay off.
- */
-function update(prev: Tree, files: Record<string, FileModel>, q: string): Tree | null {
-  const old = prev.files;
-  const changed: string[] = [];
-  const total = Object.keys(files).length;
-  const limit = Math.min(UPDATE_MAX, total / 4);
-  for (const k in files) if (old[k] !== files[k] && changed.push(k) > limit) return null;
-  for (const k in old) if (!(k in files) && changed.push(k) > limit) return null;
-  if (changed.length === 0) return { ...prev, files };
-
-  const index = new Map(indexes.get(prev.root)!);
+  index = new Map(index);
   const copies = new Map<string, DirNode>();
-  /** The folder at `path`, copied for this update (with its parents), or created when it is new. */
+  /** The folder at `path`, copied for this build (and its parents with it), or created when it is new. */
   const own = (path: string): DirNode => {
     let n = copies.get(path);
     if (n) return n;
@@ -161,38 +90,58 @@ function update(prev: Tree, files: Record<string, FileModel>, q: string): Tree |
     n = was ? { ...was, dirs: was.dirs.slice(), rows: was.rows.slice() } : newDir(path);
     copies.set(path, n);
     index.set(path, n);
-    if (path !== '') {
-      const parent = own(dirName(path));
-      const i = was ? parent.dirs.indexOf(was) : -1;
-      if (i >= 0) parent.dirs[i] = n;
-      else parent.dirs.push(n);
+    if (path) {
+      const up = own(dirName(path)).dirs;
+      const i = was ? up.indexOf(was) : -1;
+      if (i < 0) up.push(n);
+      else up[i] = n;
     }
     return n;
   };
+  own('');
   for (const k of changed) {
     const dir = dirName(k);
-    const had = index.get(dir)?.rows.some(r => r.file.path === k) ?? false;
-    const row = k in files ? rowOf(files[k], q) : null;
-    if (!had && !row) continue;
+    const i = k in old ? index.get(dir)?.rows.findIndex(r => r.file.path === k) ?? -1 : -1;
+    const file = files[k];
+    let row: Row | null = null;
+    if (file) {
+      const meta = fileMeta(file);
+      row = { file, name: baseName(k), meta, symbols: meta.flat, forceOpen: false };
+      if (q && !k.toLowerCase().includes(q)) {
+        const hits = meta.flat.filter(s => s.sym.name.toLowerCase().includes(q));
+        row = hits.length ? { ...row, symbols: hits.map(s => ({ ...s, depth: 0 })), forceOpen: true } : null;
+      }
+    }
+    if (i < 0 && !row) continue;
     const n = own(dir);
-    if (had) n.rows.splice(n.rows.findIndex(r => r.file.path === k), 1);
+    if (i >= 0) n.rows.splice(i, 1);
     if (row) n.rows.push(row);
   }
-  if (copies.size === 0) return { ...prev, files };
-  // Deepest first, so each folder settles after its subfolders; an emptied folder leaves its parent (never the root).
-  const depth = (p: string) => (p === '' ? 0 : p.split('/').length);
-  for (const n of [...copies.values()].sort((a, b) => depth(b.path) - depth(a.path))) {
-    if (n.path !== '' && n.rows.length === 0 && n.dirs.length === 0) {
-      const parent = copies.get(dirName(n.path))!;
-      parent.dirs.splice(parent.dirs.indexOf(n), 1);
+  // Longest path first (a folder's path is longer than its parent's), so each folder is counted after its
+  // subfolders; an emptied folder leaves its parent.
+  for (const n of [...copies.values()].sort((a, b) => b.path.length - a.path.length)) {
+    if (n.path && !n.rows.length && !n.dirs.length) {
+      const up = copies.get(dirName(n.path))!.dirs;
+      up.splice(up.indexOf(n), 1);
       index.delete(n.path);
       continue;
     }
-    settle(n);
+    n.dirs.sort(byName);
+    n.rows.sort(byName);
+    const tally = LAYER_ORDER.map(() => 0);
+    let count = n.rows.length;
+    for (const r of n.rows) tally[LAYER_INDEX.get(r.meta.layer)!]++;
+    for (const d of n.dirs) {
+      const t = tallies.get(d)!;
+      for (let i = 0; i < t.length; i++) tally[i] += t[i];
+      count += d.count;
+    }
+    n.count = count;
+    n.layer = LAYER_ORDER[tally.indexOf(Math.max(...tally))];
+    tallies.set(n, tally);
   }
   const root = copies.get('')!;
-  indexes.set(root, index);
-  return { root, layers: layersOf(root), files, q };
+  return { root, layers: LAYER_ORDER.filter((_, i) => tallies.get(root)![i] > 0), files, q, index };
 }
 
 /** A folder and the single-folder folders below it that show as one compact row (`src/app/(admin)`). */

@@ -2,14 +2,11 @@ import { memo } from 'react';
 import clsx from 'clsx';
 import { LAYERS, type Layer } from '../layers';
 import { dirKey, type Activity } from '../treeModel';
-import { MidName } from './FileRow';
+import { MidName, rowRenderProbe } from './FileRow';
 import { Chevron } from './icons';
 
 /** A closed folder's activity dot label; its title reads "A file in this folder is <label>". */
 const ACTIVITY: Record<Activity, string> = { now: 'being written', edited: 'edited', new: 'new' };
-
-/** Test hook: called on every DirRow render, with the folder's path. */
-export const dirRenderProbe: { fn: ((dir: string) => void) | null } = { fn: null };
 
 export interface DirRowProps {
   /** The folder's full path. */
@@ -39,8 +36,8 @@ export interface DirRowProps {
 /** A folder row in the file tree. Memoized like FileRow: a live badge, focus or agent move elsewhere skips it. */
 export const DirRow = memo(function DirRow(props: DirRowProps) {
   const { dir, label, level, up, layer, count, open, activity: act, holdsSelected, tabbable } = props;
-  dirRenderProbe.fn?.(dir);
   const k = dirKey(dir);
+  rowRenderProbe.fn?.(k);
   return (
     <button
       type="button"
