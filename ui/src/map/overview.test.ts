@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { MapFolder } from './mapModel';
 import type { Box } from './mapFlow';
 import { LABEL_H, LABEL_MAX_W, NEW_TAG_W, TOGGLE_W, folderBoxes, labelWidth, nameFit, overviewLabels, quantZoom, rankFolders, shiftLabels, slash } from './overview';
+import { TIME_SCALE } from '../fixtures';
 
 const folder = (path: string, files: number): MapFolder => ({
   id: `dir:${path}`, path, label: path, layer: 'core', files: [],
@@ -101,14 +102,14 @@ describe('overviewLabels at scale', () => {
     for (const z of [0.1, 0.3]) expect(overviewLabels(fs, bx, 'folders', z).map(l => l.id).sort()).toEqual(naive(fs, bx, z));
     const t0 = performance.now();
     overviewLabels(fs, bx, 'folders', 0.2);
-    expect(performance.now() - t0).toBeLessThan(60 * (Number(process.env.LIVEMAP_TIME_SCALE) || 1));
+    expect(performance.now() - t0).toBeLessThan(60 * TIME_SCALE);
   });
 
   it('ranks new folders, then by file count, then by path; 3,000 folders sort within budget', () => {
     const { fs } = many(3000);
     const t0 = performance.now();
     const ranked = rankFolders(fs);
-    expect(performance.now() - t0).toBeLessThan(30 * (Number(process.env.LIVEMAP_TIME_SCALE) || 1));
+    expect(performance.now() - t0).toBeLessThan(30 * TIME_SCALE);
     expect(ranked[0].counts.files).toBe(Math.max(...fs.map(f => f.counts.files)));
     const more = fs.map((f, i) => (i === 49 ? { ...f, isNew: true } : f));
     expect(rankFolders(more)[0].id).toBe(fs[49].id);

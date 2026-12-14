@@ -2,9 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { Table } from '@shared/domain.js';
 import { elkGraph, fitZoom, pickLayout, layoutDirection, layoutTables, mainGroup, nodeHeight, relationLinks, schemaGroups, settle, shownLinks, tableKey, workerRun, LARGE, LAYOUT_TIMEOUT, NARROW_PANE, NODE_W, type ElkRun, type Pos } from './schemaLayout';
-
-/** Slower CI runners scale wall-clock budgets (LIVEMAP_TIME_SCALE, set by CI on macOS and Windows). */
-const TIME_SCALE = Number(process.env.LIVEMAP_TIME_SCALE) || 1;
+import { TIME_SCALE } from '../fixtures';
 
 const elk = new ELK();
 const run: ElkRun = g => elk.layout(g);

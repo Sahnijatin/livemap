@@ -2,11 +2,8 @@ import { describe, it, expect } from 'vitest';
 import type { ApiRoute, DomainIndex, Table } from '@shared/domain.js';
 import type { FileModel } from '@shared/types.js';
 import { emptyDomainIndex } from '../store';
-import { file, sym } from '../fixtures';
+import { file, sym, TIME_SCALE } from '../fixtures';
 import { INITIALS, PATH, SUBSTRING, WORD, buildIndex, query, type Entry } from './searchIndex';
-
-/** Slower CI runners scale wall-clock budgets (LIVEMAP_TIME_SCALE, set by CI on macOS and Windows). */
-const TIME_SCALE = Number(process.env.LIVEMAP_TIME_SCALE) || 1;
 
 const route = (method: string, fullPath: string, file: string, line: number, kind: ApiRoute['kind'] = 'api'): ApiRoute => ({
   id: `${method} ${fullPath} ${file}:${line}`, method, path: fullPath, fullPath, file, line, kind, framework: 'express',

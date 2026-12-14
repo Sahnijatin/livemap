@@ -1,13 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { FileModel } from '@shared/types.js';
-import { file, sym } from './fixtures';
+import { file, sym, TIME_SCALE } from './fixtures';
 import {
   ROW_BUDGET, DIR_BATCH, ancestors, buildTree, chainOf, closedAbove, chainOpen, compareNames, dirActivity, loadTreeState, parseTreeState,
   saveTreeState, serializeTreeState, dirKey, moreKey, symKey, splitName, treeKey, visibleItems, type DirNode, type Item,
 } from './treeModel';
-
-/** Slower CI runners scale wall-clock budgets (LIVEMAP_TIME_SCALE, set by CI on macOS and Windows). */
-const TIME_SCALE = Number(process.env.LIVEMAP_TIME_SCALE) || 1;
 
 const byPath = (list: FileModel[]): Record<string, FileModel> => Object.fromEntries(list.map(f => [f.path, f]));
 const tree = (paths: string[], q = '') => buildTree(byPath(paths.map(p => file(p))), q);
