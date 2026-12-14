@@ -2,6 +2,7 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { SnIndex, SnRecordInfo } from '../shared/sn.js';
+import { rec, str, type Obj } from '../shared/values.js';
 
 export type { SnIndex, SnRecordInfo };
 
@@ -11,9 +12,6 @@ export type { SnIndex, SnRecordInfo };
  * reaches the UI.
  */
 
-type Obj = Record<string, unknown>;
-const rec = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
 /** A reference field as nexus returns it: a sys_id string, or `{value, display_value}`. */
 const ref = (v: unknown): { id?: string; name?: string } =>
   typeof v === 'string' ? { id: str(v) } : { id: str(rec(v).value), name: str(rec(v).display_value) };

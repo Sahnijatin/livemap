@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadSummaryConfig } from './summarize/config.js';
-import { atomicWrite } from './init.js';
+import { atomicWrite } from './atomic.js';
 import type { SummaryConfig, SummaryProvider } from './shared/summaries.js';
 import type { AiSettings, SettingsView } from './shared/settings.js';
 import { GUARDRAILS_FILE, parseGuardrails } from './agents/guardrails.js';
 import type { GuardRule } from './shared/types.js';
+import { isObj, type Obj } from './shared/values.js';
 
 export type SettingsResult = { ok: true; view: SettingsView } | { ok: false; error: string };
 
@@ -33,8 +34,6 @@ export interface SettingsOptions {
 
 const PROVIDERS: readonly string[] = ['anthropic', 'openai', 'ollama'];
 const MAX_FIELD = 500;
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));

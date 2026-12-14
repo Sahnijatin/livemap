@@ -4,6 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { isObj, type Obj } from './shared/values.js';
+import { atomicWrite } from './atomic.js';
+import { livemapHome } from './agents/runtime.js';
 
 /**
  * `livemap init`: installs the hook script and adds (or removes) LiveMap hooks in the project
@@ -66,8 +69,6 @@ export const SPECS: Record<AgentName, AgentSpec> = {
 
 const GIT_EXCLUDES = ['.claude/settings.local.json', '.codex/hooks.json', '.cursor/hooks.json'];
 
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isLiveMap = (v: unknown): boolean => isObj(v) && typeof v.command === 'string' && LIVEMAP_COMMAND.test(v.command);
 /** A Claude/Codex group that holds at least one LiveMap hook. */
 const groupHasLiveMap = (g: unknown): boolean => isObj(g) && Array.isArray(g.hooks) && g.hooks.some(isLiveMap);
@@ -85,39 +86,6 @@ export function hookCommand(hookPath: string, agent: string, event: string, plat
     return `node "${hookPath}" ${agent} ${event}`;
   }
   return `node '${hookPath.replace(/'/g, "'\\''")}' ${agent} ${event}`;
-}
-
-function livemapHome(): string {
-  return process.env.LIVEMAP_HOME || path.join(os.homedir(), '.livemap');
-}
-
-/**
- * Replaces `file` atomically: writes a temp file next to the real target (symlinks are kept),
- * fsyncs it, copies the original mode and renames it over the target.
- */
-export function atomicWrite(file: string, content: string | Buffer, newMode = 0o644): void {
-  let target = file;
-  let mode = newMode;
-  try {
-    target = fs.realpathSync.native(file);
-    mode = fs.statSync(target).mode & 0o7777;
-  } catch { /* new file (or dangling link): write at `file` */ }
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  try {
-    const fd = fs.openSync(tmp, 'wx', mode);
-    try {
-      fs.writeSync(fd, typeof content === 'string' ? Buffer.from(content) : content);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.chmodSync(tmp, mode); // the umask may have narrowed it
-    fs.renameSync(tmp, target);
-  } catch (e) {
-    try { fs.unlinkSync(tmp); } catch { /* never created */ }
-    throw e;
-  }
 }
 
 /** Copies the built hook script to `<home>/bin/livemap-hook.mjs` (mode 0755) and returns its absolute path. */

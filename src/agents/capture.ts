@@ -8,17 +8,14 @@ import type { AgentHub } from './hub.js';
 import type { AgentKind, AgentTool, RawAgentEvent, SnContext } from '../shared/types.js';
 import { classifyTool, type RecordTarget } from '../shared/tools.js';
 import { toolLabel } from './labels.js';
+import { isObj, str, MAX_OUTPUT, type Obj } from '../shared/values.js';
 
 export const CAPTURE_SOURCES = new Set(['mcp-proxy', 'skyforge-plugin']);
 const AGENT_OF: Record<string, AgentKind> = { 'mcp-proxy': 'mcp-client', 'skyforge-plugin': 'skyforge' };
 const TEXT_KINDS = new Set(['prompt', 'message']);
-const MAX_OUTPUT = 4000;
 /** Event times more than this far from the server's clock are clamped: a capture describes a call that just ended. */
 const MAX_FUTURE_MS = 60_000;
 
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
 function targetsOf(v: unknown): RecordTarget[] {

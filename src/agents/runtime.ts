@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { replaceFile } from '../atomic.js';
 
 /**
  * Runtime discovery for hooks: one `<sha1(realpath root)>.json` per running LiveMap.
@@ -44,15 +45,8 @@ export function writeRuntime(root: string, port: number, token: string, opts: { 
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   try { fs.chmodSync(dir, 0o700); } catch { /* best effort on filesystems without modes */ }
   const file = fileFor(realRoot);
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   const entry: RuntimeEntry = { root: realRoot, port, token, pid: process.pid };
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(entry), { mode: 0o600, flag: 'wx' });
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    try { fs.unlinkSync(tmp); } catch { /* already gone */ }
-    throw e;
-  }
+  replaceFile(file, JSON.stringify(entry), 0o600);
   return file;
 }
 

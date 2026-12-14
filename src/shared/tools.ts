@@ -6,6 +6,7 @@
  * to their inner tool. A registry of rules then says whether the call reads or writes, its family
  * for built-in agent tools, and which records it targets.
  */
+import { rec, str, type Obj } from './values.js';
 
 export type ToolFamily = 'read' | 'write' | 'edit' | 'shell' | 'patch' | 'search' | 'glob' | 'fetch' | 'websearch' | 'subagent' | 'notebook';
 export type ToolAccess = 'read' | 'write' | 'other';
@@ -14,10 +15,6 @@ export type ToolAccess = 'read' | 'write' | 'other';
 export interface RecordTarget { kind: 'record'; instance: string; table: string; sysId?: string; name?: string }
 export interface FileTarget { kind: 'file'; path: string }
 export type ToolTarget = FileTarget | RecordTarget;
-
-type Obj = Record<string, unknown>;
-const rec = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 
 /** Built-in agent tools by family (names are matched case-insensitively). */
 export const FAMILIES: Record<ToolFamily, string[]> = {
