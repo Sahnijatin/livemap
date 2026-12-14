@@ -28,8 +28,8 @@ function duBytes(dir) {
 }
 
 /** Runs the server until its URL answers, or fails after 5 s. Returns the parsed /api/state. */
-async function serve(bin, fixture) {
-  const child = spawn(bin, [fixture, '--no-open', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+async function serve(bin, fixture, extraEnv = {}) {
+  const child = spawn(bin, [fixture, '--no-open', '--port', '0'], { env: { ...env, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
@@ -100,6 +100,10 @@ async function main() {
   const state = await serve(bin, fixture);
   check(state.files.length > 0, '/api/state returned no files');
   check(state.files.some((f) => f.symbols.length > 0), '/api/state has no symbols (grammars did not load)');
+  // The scan's worker threads (dist/symbols-worker.js) load from the installed package and give the same files.
+  check(fs.existsSync(path.join(app, 'node_modules', 'livemap', 'dist', 'symbols-worker.js')), 'the package does not include dist/symbols-worker.js');
+  const pooled = await serve(bin, fixture, { LIVEMAP_WORKERS: '2' });
+  check(JSON.stringify(pooled.files) === JSON.stringify(state.files), 'a scan on worker threads gave different files');
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('smoke: ok');
