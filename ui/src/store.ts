@@ -259,7 +259,7 @@ const initial = {
   hellos: 0,
   toast: null,
   mapLevel: 'files' as Level,
-  mapExpanded: {} as Record<string, true>,
+  mapExpanded: dict<true>(),
   helloEdges: new Set<string>(),
   helloFiles: new Set<string>(),
   history: [] as string[],
@@ -577,14 +577,14 @@ export const useStore = create<StoreState>()((set, get) => ({
   },
 
   toggleMapFolder(id) {
-    const mapExpanded = { ...get().mapExpanded };
+    const mapExpanded = dict(get().mapExpanded);
     if (mapExpanded[id]) delete mapExpanded[id];
     else mapExpanded[id] = true;
     set({ mapExpanded });
   },
 
   expandMapFolder(id) {
-    if (!get().mapExpanded[id]) set({ mapExpanded: { ...get().mapExpanded, [id]: true } });
+    if (!get().mapExpanded[id]) set({ mapExpanded: dict(get().mapExpanded, { [id]: true }) });
   },
 
   setFollow(follow) {
@@ -689,6 +689,6 @@ export const useStore = create<StoreState>()((set, get) => ({
 
   reset() {
     summaryRequests.clear();
-    set({ ...initial, ...freshDomain(), tab: 'activity', follow: loadFollow(), layout: loadLayout(), historyStatus: NO_HISTORY, rewound: null, playing: false, summaries: summariesOf(), helloFiles: new Set(), files: dict<FileModel>(), changes: [], usedBy: [], recent: dict<{ kind: RecentKind; at: number }>(), expanded: dict<boolean>(), events: [], sessions: {}, control: { paused: false, flags: [] }, mapExpanded: {}, helloEdges: new Set(), history: [] });
+    set({ ...initial, ...freshDomain(), tab: 'activity', follow: loadFollow(), layout: loadLayout(), historyStatus: NO_HISTORY, rewound: null, playing: false, summaries: summariesOf(), helloFiles: new Set(), files: dict<FileModel>(), changes: [], usedBy: [], recent: dict<{ kind: RecentKind; at: number }>(), expanded: dict<boolean>(), events: [], sessions: {}, control: { paused: false, flags: [] }, mapExpanded: dict<true>(), helloEdges: new Set(), history: [] });
   },
 }));

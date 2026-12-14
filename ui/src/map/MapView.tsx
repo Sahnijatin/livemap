@@ -8,6 +8,7 @@ import '@xyflow/react/dist/style.css';
 import { MotionConfig } from 'framer-motion';
 import type { ChangeSummary, FileModel } from '@shared/types.js';
 import { useStore } from '../store';
+import { dict } from '../dict';
 import { isNarrow } from '../media';
 import { useLiveRecent } from '../recent';
 import { useCurrentTarget } from '../live';
@@ -97,7 +98,7 @@ function useVisibleFiles(): Record<string, FileModel> {
   const vf = useStore(s => s.viewFilter);
   return useMemo(() => {
     if (!vf) return all;
-    const out: Record<string, FileModel> = Object.create(null);
+    const out = dict<FileModel>();
     for (const p in all) if (vf.path(p)) out[p] = all[p];
     return out;
   }, [all, vf]);

@@ -671,6 +671,21 @@ describe('expanded files', () => {
   });
 });
 
+describe('expanded map folders', () => {
+  it('are keyed without a prototype, through toggles, expands and a reset', () => {
+    useStore.getState().reset();
+    const ex = () => useStore.getState().mapExpanded;
+    expect(Object.getPrototypeOf(ex())).toBeNull();
+    useStore.getState().toggleMapFolder('dir:__proto__');
+    useStore.getState().expandMapFolder('dir:constructor');
+    expect(Object.getPrototypeOf(ex())).toBeNull();
+    expect(Object.keys(ex()).sort()).toEqual(['dir:__proto__', 'dir:constructor']);
+    useStore.getState().toggleMapFolder('dir:__proto__');
+    expect(Object.keys(ex())).toEqual(['dir:constructor']);
+    expect(Object.getPrototypeOf(ex())).toBeNull();
+  });
+});
+
 describe('routes by file', () => {
   it('are keyed without a prototype, so a file named constructor is an ordinary key', () => {
     useStore.getState().reset();
