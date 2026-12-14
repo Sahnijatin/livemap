@@ -378,6 +378,124 @@ test('map: live glow and Follow, a 40-file burst, pins, levels, palette, screens
   }
 });
 
+test('map: a click on empty canvas in the middle of a Follow move does not stall Follow (#15)', async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page, url);
+  await showMap(page);
+  await settledCamera(page);
+  // Start with the page file out of view: pan away with Follow off, then turn it back on.
+  const followBtn = page.getByRole('button', { name: 'Follow', exact: true });
+  await followBtn.click();
+  await expect(followBtn).toHaveAttribute('aria-pressed', 'false');
+  const cb = (await canvas(page).boundingBox())!;
+  await page.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2);
+  for (let i = 0; i < 12 && await intersects(node(page, PAGE_FILE), canvas(page)); i++) {
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(60);
+  }
+  await settledCamera(page);
+  expect(await intersects(node(page, PAGE_FILE), canvas(page)), 'the page card starts out of view').toBe(false);
+  await followBtn.click();
+  await expect(followBtn).toHaveAttribute('aria-pressed', 'true');
+  await settledCamera(page);
+  const v0 = await viewport(page);
+  const empty = await emptyCanvasPoint(page);
+  await page.mouse.move(empty.x, empty.y);
+
+  // A second session starts editing the page file: Follow starts a move toward it.
+  const session = `${SESSION}-stall`;
+  const transcript = path.join(claudeDir, 'projects', tmp.replace(/[^a-zA-Z0-9]/g, '-'), 's2.jsonl');
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  const now = new Date().toISOString();
+  const line = (o: object) => `${JSON.stringify({ timestamp: now, sessionId: session, cwd: tmp, isSidechain: false, ...o })}\n`;
+  fs.writeFileSync(transcript,
+    line({ type: 'user', uuid: 's-u1', message: { role: 'user', content: 'Tidy the home page' } })
+    + line({ type: 'assistant', uuid: 's-a1', message: { role: 'assistant', content: [{ type: 'tool_use', id: 's-tu1', name: 'Edit', input: { file_path: path.join(tmp, PAGE_FILE), old_string: 'x', new_string: 'y' } }] } }));
+  expect(await runHook('UserPromptSubmit', { session_id: session, transcript_path: transcript, cwd: tmp, hook_event_name: 'UserPromptSubmit', prompt: 'Tidy the home page' })).toBe(0);
+  // The first frame of that move (polled every frame), then a plain click on empty canvas: d3-zoom cuts the move short.
+  await page.waitForFunction(v => {
+    const m = /translate\(([-\d.e]+)px,\s*([-\d.e]+)px\)\s*scale\(([-\d.e]+)\)/.exec(document.querySelector<HTMLElement>('.react-flow__viewport')!.style.transform)!;
+    return Number(m[1]) !== v.x || Number(m[2]) !== v.y || Number(m[3]) !== v.zoom;
+  }, v0, { polling: 'raf', timeout: 5000 });
+  await page.mouse.down();
+  await page.mouse.up();
+  // Follow asks for the file again and brings it in, without waiting for the agent's next file; the click did not pause it.
+  await expect.poll(() => inside(node(page, PAGE_FILE), canvas(page)), { timeout: 5000 }).toBe(true);
+  await expect(followBtn).not.toHaveAttribute('aria-describedby');
+});
+
+test('map: a drag that ends while a level switch waits for its layout saves no pin (#15)', async ({ page }) => {
+  test.setTimeout(60_000);
+  // Holds the ELK worker's requests while `__holdLayout` is set, so a layout stays pending until `__releaseLayout()`.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __holdLayout: boolean; __releaseLayout: () => void };
+    const post = Worker.prototype.postMessage as (this: Worker, ...args: unknown[]) => void;
+    const held: [Worker, unknown[]][] = [];
+    w.__holdLayout = false;
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+      if (w.__holdLayout) held.push([this, args]);
+      else post.apply(this, args);
+    } as Worker['postMessage'];
+    w.__releaseLayout = () => {
+      w.__holdLayout = false;
+      for (const [worker, args] of held.splice(0)) post.apply(worker, args);
+    };
+  });
+  await open(page, url);
+  await showMap(page);
+  // Keep the camera still while dragging.
+  const followBtn = page.getByRole('button', { name: 'Follow', exact: true });
+  await followBtn.click();
+  await expect(followBtn).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Fit to screen' }).click();
+  await settledCamera(page);
+  // The file card nearest the middle of the canvas (well clear of its edges, so the drag starts on the card).
+  const file = await page.evaluate(() => {
+    const r = document.querySelector('.mv-canvas')!.getBoundingClientRect();
+    const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+    const dist = (el: Element) => { const b = el.getBoundingClientRect(); return Math.hypot(b.x + b.width / 2 - cx, b.y + b.height / 2 - cy); };
+    return [...document.querySelectorAll<HTMLElement>('.node[data-path]')].sort((a, b) => dist(a) - dist(b))[0].dataset.path!;
+  });
+  const card = node(page, file);
+  // Lay out Functions once, so its positions are known (a drop there could be saved), then come back to Files.
+  await setLevel(page, 'Functions');
+  await expect(card.locator('.nsrow').first()).toBeVisible({ timeout: 5000 });
+  await setLevel(page, 'Files');
+  await expect(card.locator('.nsrow')).toHaveCount(0);
+  const start = (await settledPositions(page))[file];
+  const pinKeys = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('livemap:pins:')));
+  expect(await pinKeys()).toEqual([]);
+
+  // With layouts held, go to Folders (a first layout, for the worker) and on to Functions, which waits behind it.
+  // The Files cards stay up until a layout lands.
+  await page.evaluate(() => { (window as unknown as { __holdLayout: boolean }).__holdLayout = true; });
+  await setLevel(page, 'Folders');
+  await setLevel(page, 'Functions');
+  await page.waitForTimeout(300);
+  await expect(page.locator('.folder')).toHaveCount(0);
+  await expect(card.locator('.nsrow')).toHaveCount(0);
+  // Drag that Files card 120 px and drop it while the Functions layout is still pending.
+  const box = (await card.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 4, box.y + box.height / 2);
+  for (let i = 1; i <= 12; i++) await page.mouse.move(box.x + box.width / 2 + 4 + i * 10, box.y + box.height / 2);
+  await page.mouse.up();
+  expect((await flowPositions(page))[file].x, 'the card moved').toBeGreaterThan(start.x + 60);
+  await page.waitForTimeout(400); // pins are saved 300 ms after the drop
+  expect(await pinKeys(), 'no pin from a drag during a pending layout').toEqual([]);
+  await expect(card.locator('.nsrow')).toHaveCount(0);
+
+  // The Functions layout lands as computed, and back at Files the card is in its computed slot.
+  await page.evaluate(() => (window as unknown as { __releaseLayout: () => void }).__releaseLayout());
+  await expect(card.locator('.nsrow').first()).toBeVisible({ timeout: 5000 });
+  expect(await pinKeys()).toEqual([]);
+  await setLevel(page, 'Files');
+  await expect(card.locator('.nsrow')).toHaveCount(0);
+  expect((await settledPositions(page))[file]).toEqual(start);
+  expect(await pinKeys()).toEqual([]);
+});
+
 test('map: a large project opens at folders; one folder expands; the palette reaches the rest', async ({ page }) => {
   test.setTimeout(45_000);
   const big = tempDir('livemap-map-large-');
