@@ -10,13 +10,14 @@ import { latestChange, type SymbolTag } from '../changes';
 import { useLiveRecent } from '../recent';
 import {
   BIG_PROJECT, DIR_BATCH, NO_PATHS, ancestors, editSet as edit, buildTree, cachedTags, chainOpen, closedAbove, dirActivity, dirKey, loadTreeState, moreKey,
-  saveTreeState, visibleItems, type Activity, type DirState, type Item, type Row,
+  saveTreeState, visibleItems, type DirState, type Item, type Row,
 } from '../treeModel';
-import { FileRow, MidName } from './FileRow';
+import { FileRow } from './FileRow';
+import { DirRow } from './DirRow';
 import { showPicked, toggleDir as toggleIn, treeKeyDown, type TreeContext } from './treeActions';
 import { CollapseButton } from './Dock';
 import { usePrefersReducedMotion } from '../motion';
-import { Chevron, SearchIcon } from './icons';
+import { SearchIcon } from './icons';
 
 const POP_MS = 700;
 /** Auto-reveal pauses this long after the user scrolls the tree. */
@@ -29,8 +30,6 @@ const REVEAL_WAIT_MS = 10_000;
 const SAVE_MS = 300;
 const EMPTY_TAGS = new Map<string, SymbolTag>();
 const NO_LIMITS: ReadonlyMap<string, number> = new Map();
-/** A closed folder's activity dot label; its title reads "A file in this folder is <label>". */
-const ACTIVITY: Record<Activity, string> = { now: 'being written', edited: 'edited', new: 'new' };
 /**
  * This session's folder overrides, never saved: `picked` folders opened to show a file the user selected,
  * `closed` folders the user closed (the agent's reveals leave them shut), `agentAt` the agent file being shown, and
@@ -282,7 +281,7 @@ export function FileTree() {
     focus: k => rowEls.current.get(k)?.focus(),
     toggle: el => (el.dataset.dir !== undefined ? toggleDir(el.dataset.dir) : onToggle(el.dataset.file!)),
   };
-  const toggleDir = (dir: string) => toggleIn(dir, ctx.current!);
+  const toggleDir = useCallback((dir: string) => toggleIn(dir, ctx.current!), []);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => treeKeyDown(e, ctx.current!);
 
   const now = Date.now();
@@ -306,27 +305,20 @@ export function FileTree() {
       const act = open ? undefined : activity.get(dir);
       return (
         <Fragment key={k}>
-        <button
-          type="button"
-          className={clsx('dir', open && 'open')}
-          style={{ ['--c' as string]: LAYERS[node.layer].color, ['--d' as string]: level - 1 }}
-          role="treeitem"
-          aria-level={level}
-          aria-expanded={open}
-          aria-selected={false}
-          ref={refFor(k)}
-          data-nav={k}
-          data-dir={dir}
-          data-up={up ?? undefined}
-          tabIndex={active === k ? 0 : -1}
-          onClick={() => toggleDir(dir)}
-          title={`${dir} · ${node.count.toLocaleString()} ${node.count === 1 ? 'file' : 'files'}`}
-        >
-          <Chevron className="dchev" /><i /><MidName name={label} kind="dir" />
-          {act && <em className={clsx('dlive', act, act === 'now' && 'pulse')} role="img" aria-label={ACTIVITY[act]} title={`A file in this folder is ${ACTIVITY[act]}`} />}
-          {!open && !act && selectedDirs.has(dir) && <em className="dlive" role="img" aria-label="contains the selected file" title="The selected file is in this folder" />}
-          <b>{node.count.toLocaleString()}</b>
-        </button>
+        <DirRow
+          dir={dir}
+          label={label}
+          level={level}
+          up={up}
+          layer={node.layer}
+          count={node.count}
+          open={open}
+          activity={act}
+          holdsSelected={!open && selectedDirs.has(dir)}
+          tabbable={active === k}
+          onToggle={toggleDir}
+          refFor={refFor}
+        />
         {kids.length > 0 && (
           <div role="group" className={clsx('dgroup', fold && 'fold', open && m?.kind === 'unfold' && 'unfold')} {...(fold ? { inert: '' } : {})}>
             <div>{kids.map(b => renderItem(b.item, b.kids))}</div>
