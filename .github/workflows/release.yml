@@ -1,0 +1,79 @@
+name: Release
+
+# Pushing a tag like v0.3.0 checks the package and publishes it to npm.
+# Publishing uses npm trusted publishing (OIDC): no npm token is stored in the repository.
+# One-time setup on npmjs.com is described in RELEASING.md.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # The packed tarball installs and runs on every POSIX platform before anything is published.
+  # (scripts/smoke-pack.mjs is POSIX only; Windows is covered by the unit tests in CI.)
+  smoke:
+    name: Smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            ui/package-lock.json
+      - name: Tag matches package.json
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm --prefix ui ci
+      - run: npm run build
+      - run: npm run smoke
+
+  publish:
+    name: Publish to npm
+    needs: smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Add required reviewers to this environment in the repository settings to approve each publish by hand.
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            ui/package-lock.json
+      # Trusted publishing needs npm 11.5.1 or later; Node 22 ships npm 10.
+      - run: npm install -g npm@11
+      - run: npm ci
+      - run: npm --prefix ui ci
+      - run: npm run build
+      - run: npm run licenses:check
+      - run: npm run budget
+      - run: npm publish --dry-run
+      # Trusted publishing adds a provenance statement on its own.
+      - run: npm publish --access public

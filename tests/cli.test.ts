@@ -217,8 +217,10 @@ describe('livemap CLI', () => {
         // The opener must have run while the server was still indexing.
         expect(fs.existsSync(marker)).toBe(true);
         expect(msgs.some(m => m.type === 'hello')).toBe(false);
+        // A shell redirect creates the marker before it writes the URL, so wait for the content too.
+        let opened = '';
+        await waitFor(() => (opened = fs.readFileSync(marker, 'utf8').trim()) !== '', 5000);
         // The opener gets a one-time launch URL, never the token (process args are readable).
-        const opened = fs.readFileSync(marker, 'utf8').trim();
         expect(opened).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${port}/\\?launch=[0-9a-f]{32}$`));
         expect(opened).not.toContain(token);
         const res = await fetch(opened, { redirect: 'manual' });

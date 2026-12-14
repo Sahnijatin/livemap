@@ -2,7 +2,7 @@
 
 This file lists changes that affect data or settings on your machine.
 
-## Unreleased
+## 0.3.0 (2026-12-14)
 
 - **LiveMap is now open source under the MIT License.** Earlier versions stay under the LiveMap License they were published with.
 - **Message the agent.** The inspector's Live session view has a "Message the agent" box. The message is handed to the agent when it finishes its turn, through its stop hook, and the agent carries on with it. The installed hook script changes for this. LiveMap now updates an installed hook script (`~/.livemap/bin/livemap-hook.mjs`) when it starts, so no new `livemap init` is needed. A message waits while Pause is on.

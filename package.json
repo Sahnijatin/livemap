@@ -1,8 +1,13 @@
 {
   "name": "livemap",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "See what your AI coding agent is building, live: every file, function, route and table it touches, with rewind.",
   "homepage": "https://livemap.in",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sahnijatin/livemap.git"
+  },
+  "bugs": "https://github.com/Sahnijatin/livemap/issues",
   "keywords": [
     "ai",
     "coding-agent",
