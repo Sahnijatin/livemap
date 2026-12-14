@@ -440,8 +440,8 @@ export class ProjectModel {
   private async symbolsFor(rel: string, lang: FileModel['lang'], text: string): Promise<{ symbols: CodeSymbol[]; parseError: boolean }> {
     const ahead = this.prefetched.get(rel);
     this.prefetched.delete(rel);
-    // A parser throw is a failed parse, as in the worker pool, not a failed scan.
-    const { symbols, ok } = ahead ?? await fileSymbols(lang, text, rel).catch(() => ({ symbols: [], ok: false }));
+    // A throw here rejects the update so the stored text stays and the next change retries (project-failures).
+    const { symbols, ok } = ahead ?? await fileSymbols(lang, text, rel);
     const good = this.lastGood.get(rel) ?? null;
     if (ok) {
       this.lastGood.set(rel, symbols);
