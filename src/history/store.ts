@@ -9,12 +9,12 @@ import {
   ensureDir, eventsName, FILE_MODE, indexPath, parseEventsName, parseSnapshotName, projectDir, runIdFor,
   snapshotPath, snapshotsDir, writeFileAtomic,
 } from './paths.js';
+import { gzipJson } from './json.js';
 import { EventIndex, kindOf, peekFirstSeq, readSpans, readSpansSync, scanEvents, spansOf } from './records.js';
 import type { ReadRecord, TickKind } from './records.js';
 import { bucketTicks } from '../shared/history.js';
 import type { HistoryInfo, HistoryRun, TickBucket, Ticks } from '../shared/history.js';
 
-const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
 
 /**
@@ -367,9 +367,13 @@ export class HistoryStore {
     }
   }
 
+  /**
+   * Writes the state at `seq` in the background. It is serialized a slice at a time (`gzipJson`), so a large
+   * project's snapshot does not block the event loop; states are never changed in place, so it stays as it was.
+   */
   private writeSnapshot(seq: number, state: ProjectState): void {
     const job = (async () => {
-      const gz = await gzip(Buffer.from(JSON.stringify(state)));
+      const gz = await gzipJson(state);
       await writeFileAtomic(snapshotPath(this.dir, seq), gz);
       this.addSnapshot(seq, gz.length);
     })().catch(e => this.fail(e, 'snapshot'));
