@@ -4,7 +4,7 @@ import type { ProjectState } from './state.js';
 /** The id of the script element an export embeds its payload in (gzip JSON, base64). */
 export const EXPORT_DATA_ID = 'livemap-data';
 
-/** The id of the JSON script element holding the grammars an export with code needs. */
+/** The id of the script element holding the grammars an export with code needs (gzip JSON of `ExportGrammars`, base64). */
 export const EXPORT_GRAMMARS_ID = 'livemap-grammars';
 
 /**

@@ -17,7 +17,7 @@ import type { AgentEvent, AgentSession, ChangeSummary, FileModel } from '../../s
 
 const UI = '<!doctype html><html><head><title>LiveMap</title></head><body><div id="root"></div><script type="module">boot()</script></body></html>';
 const DATA_RE = /<script type="application\/octet-stream" id="livemap-data">([^<]*)<\/script>/;
-const GRAMMARS_RE = /<script type="application\/json" id="livemap-grammars">([^<]*)<\/script>/;
+const GRAMMARS_RE = /<script type="application\/octet-stream" id="livemap-grammars">([^<]*)<\/script>/;
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 let home: string;
@@ -76,7 +76,7 @@ const plain = (msgs: ExportPayload['messages']) => msgs.map(([, , msg]) => msg);
 function grammarsOf(html: string): ExportGrammars {
   const m = GRAMMARS_RE.exec(html);
   expect(m).not.toBeNull();
-  return JSON.parse(m![1]) as ExportGrammars;
+  return JSON.parse(zlib.gunzipSync(Buffer.from(m![1], 'base64')).toString('utf8')) as ExportGrammars;
 }
 
 const py = (p: string): FileModel => ({ ...file(p), lang: 'python' });
@@ -435,6 +435,8 @@ describe('buildExport grammars (#17)', () => {
     expect(g.langs.map(l => l.name).sort()).toEqual(['python', 'typescript']);
     expect(g.wasm).toBe('AGFzbQ==');
     expect(res.html).not.toContain('source.vue');
+    // Compressed: no grammar text shows in the page (#63).
+    expect(res.html).not.toContain('source.ts');
   });
 
   it('embeds no grammars with code: false', async () => {
@@ -489,6 +491,16 @@ describe('the built export template (#17)', () => {
     expect(names).toContain('typescript');
     expect(names).toContain('python');
     expect(names).not.toContain('vue');
+  });
+
+  it('embeds the grammars compressed: a ruby export carries under half the size of its grammar and engine files (#63)', async () => {
+    await recordFiles([{ ...file('a.rb'), lang: 'ruby' }]);
+    const raw = fs.statSync(path.join(dist, 'grammars', 'ruby.json')).size + fs.statSync(path.join(dist, 'grammars', 'onig.wasm.b64')).size;
+    const res = await buildExport(root, { home, code: true, uiHtml: UI, grammars: path.join(dist, 'grammars') });
+    const embedded = GRAMMARS_RE.exec(res.html)![1].length;
+    console.log(`[export grammars] ruby: ${raw} bytes raw, ${embedded} embedded`);
+    expect(grammarsOf(res.html).langs.map(l => l.name)).toContain('ruby');
+    expect(embedded).toBeLessThan(raw / 2);
   });
 });
 

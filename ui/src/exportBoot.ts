@@ -2,6 +2,7 @@ import { applyMessage, type ProjectState } from '@shared/state.js';
 import { bucketTicks, kindOf, lowerBound } from '@shared/history.js';
 import type { ExportPayload } from '@shared/export.js';
 import type { HistoryStatus } from '@shared/protocol.js';
+import { gunzipBase64 } from './gunzip';
 import { setEmbeddedCode, setHistorySource, type HistoryRecord, type HistorySource, type HistoryState } from './history';
 import { useStore } from './store';
 
@@ -12,11 +13,7 @@ const CHECKPOINT = 500;
 
 /** The payload from its base64 gzip JSON text. */
 export async function decodePayload(base64: string): Promise<ExportPayload> {
-  const bin = atob(base64.trim());
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const stream = new Response(bytes).body!.pipeThrough(new DecompressionStream('gzip'));
-  return JSON.parse(await new Response(stream).text()) as ExportPayload;
+  return JSON.parse(await gunzipBase64(base64)) as ExportPayload;
 }
 
 /**

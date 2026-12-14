@@ -137,6 +137,8 @@ test('export: the code view highlights with the embedded grammars, and --no-code
 
   await page.goto(pathToFileURL(out).href);
   expect(await page.locator('#livemap-grammars').count()).toBe(1);
+  // Compressed (#63): gzip JSON in base64, decompressed by the page.
+  expect(await page.locator('#livemap-grammars').getAttribute('type')).toBe('application/octet-stream');
   await openApp();
   const line2 = inspector.locator('pre.code [data-line="2"]');
   await expect(line2).toContainText(MARKER);
