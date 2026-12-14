@@ -4,8 +4,8 @@ import { isBlockable } from '../shared/blockable.js';
 import { commandText, toolLabel, toolMeta, toolPaths, redactSecretInput, touchesSecret, outputMentionsSecret } from './labels.js';
 import { classifyTool } from '../shared/tools.js';
 import type { GuardCall } from './guardrails.js';
+import { isObj, str, MAX_OUTPUT, type Obj } from '../shared/values.js';
 
-const MAX_OUTPUT = 4000;
 
 export interface HookInput {
   agent: 'claude-code' | 'codex' | 'cursor';
@@ -29,9 +29,6 @@ export interface NormalizedHook {
   call?: GuardCall;
 }
 
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 
 function outputText(v: unknown): string | undefined {
   if (v === undefined || v === null) return undefined;

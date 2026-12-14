@@ -548,7 +548,7 @@ describe('docked panels at 1080 px and wider', () => {
     let seen = '';
     act(() => {
       insp.dispatchEvent(new MouseEvent('pointermove', { clientX: 900, button: 0, bubbles: true, cancelable: true }));
-      // Before React renders: the store subscriber has already written it.
+      // Before React renders: the handle has already written it.
       seen = app().style.getPropertyValue('--right-w');
     });
     expect(seen).toBe('1152px');
@@ -697,6 +697,47 @@ describe('docked panels at 1080 px and wider', () => {
     expect(now('Resize project panel')).toBe(272 + 37);
     expect(dockRenders).toBe(base);
     pointer(files, 'pointerup', 340);
+  });
+
+  it('a drag leaves the store alone until it ends: the widths and handle values follow, then one store and one save (#68)', async () => {
+    await mount();
+    const files = sep('Resize project panel');
+    const before = useStore.getState().layout;
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    pointer(files, 'pointerdown', 300);
+    let updates = 0;
+    const off = useStore.subscribe(() => { updates++; });
+    for (let x = 304; x <= 340; x += 4) {
+      pointer(files, 'pointermove', x);
+      expect(app().style.getPropertyValue('--left-w')).toBe(`${272 + x - 300}px`);
+      expect(now('Resize project panel')).toBe(272 + x - 300);
+    }
+    expect(updates).toBe(0);
+    expect(useStore.getState().layout).toBe(before);
+    expect(setItem.mock.calls.filter(c => c[0] === LAYOUT_KEY)).toHaveLength(0);
+    pointer(files, 'pointerup', 340);
+    off();
+    expect(useStore.getState().layout.w.files).toBe(312);
+    expect(setItem.mock.calls.filter(c => c[0] === LAYOUT_KEY)).toHaveLength(1);
+    expect(stored().w.files).toBe(312);
+    expect(app().style.getPropertyValue('--left-w')).toBe('312px');
+    expect(now('Resize project panel')).toBe(312);
+    setItem.mockRestore();
+  });
+
+  it('a panel shown during a drag is kept: the drag goes on from the new layout', async () => {
+    await mount();
+    act(() => btn('Hide inspector').click());
+    const files = sep('Resize project panel');
+    pointer(files, 'pointerdown', 300);
+    pointer(files, 'pointermove', 310);
+    act(() => btn('Inspector').click());
+    expect(useStore.getState().layout.collapsed.inspector).toBe(false);
+    pointer(files, 'pointermove', 320);
+    pointer(files, 'pointerup', 320);
+    expect(useStore.getState().layout.collapsed.inspector).toBe(false);
+    expect(stored().collapsed.inspector).toBe(false);
+    expect(useStore.getState().layout.w.files).toBe(292);
   });
 
   it('a lost pointer capture or a window blur ends the drag', async () => {

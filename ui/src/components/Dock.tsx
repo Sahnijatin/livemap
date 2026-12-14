@@ -19,7 +19,8 @@ export function requestGlide(): void {
 
 /**
  * The `.app` grid. It re-renders only when a panel collapses or expands or a drag starts or ends; the column widths
- * and the glide are written onto it directly from the store, so a drag or a window resize re-renders nothing here.
+ * and the glide are written onto it directly from the store, so a window resize re-renders nothing here. A drag in
+ * progress writes its widths itself (PanelHandle) and stores the layout once, when it ends.
  */
 export function Dock({ gated, children }: { gated: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);

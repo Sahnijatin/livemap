@@ -2,6 +2,9 @@ import type { DomainIndex } from '@shared/domain.js';
 import { emptyDomainIndex } from './store';
 import type { AgentEvent, AgentSession, ChangeSummary, CodeSymbol, FileModel } from '@shared/types.js';
 
+/** Slower CI runners scale wall-clock budgets (LIVEMAP_TIME_SCALE, set by CI on Ubuntu, macOS and Windows). */
+export const TIME_SCALE = Number(process.env.LIVEMAP_TIME_SCALE) || 1;
+
 /** Test helpers: minimal valid models. */
 export function file(path: string, symbols: CodeSymbol[] = [], extra: Partial<FileModel> = {}): FileModel {
   return {

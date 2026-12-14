@@ -4,10 +4,7 @@
  * anything leaves the proxy.
  */
 import { classifyTool, resultSysIds, unwrapTool, type RecordTarget } from '../shared/tools.js';
-
-type Obj = Record<string, unknown>;
-const rec = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+import { rec, str, type Obj } from '../shared/values.js';
 
 export const REDACTED = '[redacted]';
 /**

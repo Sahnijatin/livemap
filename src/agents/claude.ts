@@ -2,12 +2,10 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import type { RawAgentEvent } from '../shared/types.js';
 import { toolLabel, toolMeta, toolPaths, redactSecretInput, outputMentionsSecret } from './labels.js';
+import { isObj, MAX_OUTPUT, type Obj } from '../shared/values.js';
 
-const MAX_OUTPUT = 4000;
 const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
 
 function resultText(content: unknown): string {
   if (typeof content === 'string') return content;

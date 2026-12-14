@@ -2,6 +2,7 @@ import type http from 'node:http';
 import type { AgentHub } from '../agents/hub.js';
 import { tokenMatches } from './auth.js';
 import { ingestCapture, isCapture } from '../agents/capture.js';
+import { isObj } from '../shared/values.js';
 
 /**
  * Hook payloads can carry large tool outputs; the hub truncates what it stores.
@@ -70,7 +71,6 @@ function rejectBody(req: http.IncomingMessage, res: http.ServerResponse, json: J
   req.resume();
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * `POST /hook`: machine endpoint authenticated only by the `x-livemap-token` header. Takes agent hook

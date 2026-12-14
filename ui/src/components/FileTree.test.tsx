@@ -91,6 +91,40 @@ describe('FileTree rendering cost', () => {
   });
 });
 
+describe('FileTree folder rows (#72)', () => {
+  /** The folders rendered since `renders` was last cleared. */
+  const dirs = () => renders.filter(k => k.startsWith(dirKey(''))).map(k => k.slice(dirKey('').length));
+
+  it('re-render only the folder whose look changes: not on messages, file edits, badges, the clock or focus elsewhere', () => {
+    useStore.getState().apply(hello([file('src/a.ts'), file('src/b.ts'), file('lib/x.ts'), file('lib/y.ts'), file('docs/r.md')]));
+    mount();
+    expect(host.querySelectorAll('.dir')).toHaveLength(3);
+
+    act(() => useStore.getState().apply({ type: 'usedBy', usedBy: [{ file: 'src/a.ts', symbol: 'a', usedIn: ['lib/x.ts'] }] }));
+    act(() => useStore.getState().apply({ type: 'files', files: [file('src/b.ts', [sym('b')])], removed: [] }));
+    // An open folder shows no activity dot, so a badge inside it changes nothing on its row.
+    act(() => useStore.getState().apply({ type: 'change', files: [], removed: [], change: change('src/a.ts', 'modified', { at: Date.now() }) }));
+    act(() => { vi.advanceTimersByTime(120_000); });
+    expect(dirs()).toEqual([]);
+
+    // Closing a folder re-renders that folder; a change under it then shows its dot, again only on its row.
+    act(() => navEl(dirKey('lib'))!.click());
+    expect(new Set(dirs())).toEqual(new Set(['lib']));
+    renders.length = 0;
+    act(() => useStore.getState().apply({ type: 'change', files: [], removed: [], change: change('lib/y.ts', 'modified', { at: Date.now() }) }));
+    expect(navEl(dirKey('lib'))!.querySelector('.dlive.edited')).not.toBeNull();
+    expect(dirs()).toEqual(['lib']);
+
+    // Keyboard focus moving between two files leaves every folder alone.
+    const a = navEl('src/a.ts')!;
+    act(() => a.focus());
+    renders.length = 0;
+    act(() => { a.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+    expect((document.activeElement as HTMLElement).dataset.nav).toBe('src/b.ts');
+    expect(dirs()).toEqual([]);
+  });
+});
+
 describe('FileTree render cap', () => {
   it('opens folders by default in small projects', () => {
     useStore.getState().apply(hello([file('a/x.ts'), file('b/y.ts')]));

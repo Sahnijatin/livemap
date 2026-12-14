@@ -33,7 +33,7 @@ const READ_CONCURRENCY = 16;
 
 /**
  * One self-contained HTML replay of a project's recorded history: `uiHtml` (the single-file export UI)
- * with the payload embedded as gzip JSON in base64, which holds no `<` and so cannot close its script.
+ * with the payload, and with code the grammars that highlight it, embedded as gzip JSON in base64.
  * Reads the store read-only, so it works with or without a running LiveMap.
  */
 export async function buildExport(root: string, opts: ExportOptions): Promise<ExportResult> {
@@ -68,7 +68,8 @@ export async function buildExport(root: string, opts: ExportOptions): Promise<Ex
     const json = JSON.stringify(payload);
     const data = (await gzip(Buffer.from(json, 'utf8'))).toString('base64');
     const grammars = code && opts.grammars ? readGrammars(opts.grammars, Object.keys(code), initial, messages) : null;
-    return { html: embed(opts.uiHtml, data, grammars), files: code ? Object.keys(code).length : 0, events: messages.length };
+    const packed = grammars ? (await gzip(Buffer.from(JSON.stringify(grammars), 'utf8'))).toString('base64') : null;
+    return { html: embed(opts.uiHtml, data, packed), files: code ? Object.keys(code).length : 0, events: messages.length };
   } finally {
     await store.close();
   }
@@ -430,12 +431,11 @@ function localSessions<P extends Omit<ExportPayload, 'code'>>(p: P, local: (p: s
 }
 
 /**
- * The page with the grammars' and the payload's script elements inserted before its closing body tag.
- * `<` is escaped in the grammars' JSON, so a pattern such as `(</)(script)` cannot close its element.
+ * The page with the grammars' and the payload's script elements inserted before its closing body tag. Both are
+ * gzip JSON in base64, which holds no `<` and so cannot close its element.
  */
-function embed(html: string, base64: string, grammars: ExportGrammars | null): string {
-  const json = grammars ? JSON.stringify(grammars).replace(/</g, '\\u003c') : '';
-  const tag = (grammars ? `<script type="application/json" id="${EXPORT_GRAMMARS_ID}">${json}</script>` : '')
+function embed(html: string, base64: string, grammars: string | null): string {
+  const tag = (grammars !== null ? `<script type="application/octet-stream" id="${EXPORT_GRAMMARS_ID}">${grammars}</script>` : '')
     + `<script type="application/octet-stream" id="${EXPORT_DATA_ID}">${base64}</script>`;
   const at = html.lastIndexOf('</body>');
   return at < 0 ? html + tag : html.slice(0, at) + tag + html.slice(at);

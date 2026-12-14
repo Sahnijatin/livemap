@@ -8,9 +8,7 @@ import {
 } from './mapLayout';
 import { LAYOUT_TIMEOUT, type ElkRun } from '../layout/elk';
 import { filePins, type Pins } from './pins';
-
-/** Slower CI runners scale wall-clock budgets (LIVEMAP_TIME_SCALE, set by CI on macOS and Windows). */
-const TIME_SCALE = Number(process.env.LIVEMAP_TIME_SCALE) || 1;
+import { TIME_SCALE } from '../fixtures';
 
 const elk = new ELK();
 const run: ElkRun = g => elk.layout(g);

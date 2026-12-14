@@ -1,15 +1,13 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { FileModel } from '@shared/types.js';
-import { file, sym } from './fixtures';
+import { file, sym, TIME_SCALE } from './fixtures';
+import { dict } from './dict';
 import {
   ROW_BUDGET, DIR_BATCH, ancestors, buildTree, chainOf, closedAbove, chainOpen, compareNames, dirActivity, loadTreeState, parseTreeState,
   saveTreeState, serializeTreeState, dirKey, moreKey, symKey, splitName, treeKey, visibleItems, type DirNode, type Item,
 } from './treeModel';
 
-/** Slower CI runners scale wall-clock budgets (LIVEMAP_TIME_SCALE, set by CI on macOS and Windows). */
-const TIME_SCALE = Number(process.env.LIVEMAP_TIME_SCALE) || 1;
-
-const byPath = (list: FileModel[]): Record<string, FileModel> => Object.fromEntries(list.map(f => [f.path, f]));
+const byPath = (list: FileModel[]): Record<string, FileModel> => dict(Object.fromEntries(list.map(f => [f.path, f])));
 const tree = (paths: string[], q = '') => buildTree(byPath(paths.map(p => file(p))), q);
 const names = (n: DirNode) => [...n.dirs.map(d => `${d.name}/`), ...n.rows.map(r => r.file.path.slice(r.file.path.lastIndexOf('/') + 1))];
 const allOpen = () => true;
@@ -307,6 +305,112 @@ describe('stored folder state', () => {
       if (real) Object.defineProperty(globalThis, 'localStorage', real);
       else delete (globalThis as { localStorage?: unknown }).localStorage;
     }
+  });
+});
+
+describe('buildTree updates (#72)', () => {
+  /** The tree as plain data: every folder's path, name, count and layer, and each row's file (by object), symbols and flags. */
+  const shape = (n: DirNode): unknown => ({
+    path: n.path, name: n.name, count: n.count, layer: n.layer, dirs: n.dirs.map(shape),
+    rows: n.rows.map(r => ({ file: r.file, name: r.name, symbols: r.symbols, forceOpen: r.forceOpen })),
+  });
+  /** A small seeded generator, so a failure replays. */
+  const rng = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const DIRS = ['', 'src', 'src/components', 'src/components/forms', 'src/api', 'src/api/routes', 'db/models', 'tests', 'docs', 'constructor', '__proto__/x'];
+  const NAMES = ['a.ts', 'B.tsx', 'item2.ts', 'item10.ts', 'user.ts', 'index.ts', 'schema.sql', 'readme.md', 'constructor'];
+
+  for (const q of ['', 'user', 'item']) {
+    it(`after random adds, edits and removes, matches a full build${q ? ` (filter "${q}")` : ''}`, () => {
+      const rand = rng(q.length + 7);
+      const pick = <T,>(a: T[]): T => a[Math.floor(rand() * a.length)];
+      const pathOf = () => { const d = pick(DIRS); const n = pick(NAMES); return d ? `${d}/${n}` : n; };
+      let files: Record<string, FileModel> = Object.create(null);
+      for (let i = 0; i < 40; i++) { const p = pathOf(); files[p] = file(p, [sym('userName'), sym(`item${i}`)]); }
+      let t = buildTree(files, q);
+      for (let step = 0; step < 300; step++) {
+        const next: Record<string, FileModel> = Object.assign(Object.create(null), files);
+        const edits = 1 + Math.floor(rand() * 3);
+        for (let e = 0; e < edits; e++) {
+          const keys = Object.keys(next);
+          const r = rand();
+          if (r < 0.35 && keys.length > 0) delete next[pick(keys)];
+          else if (r < 0.7 && keys.length > 0) { const p = pick(keys); next[p] = file(p, rand() < 0.5 ? [sym('userName')] : [sym(`item${step}`)]); }
+          else { const p = pathOf(); next[p] = file(p, [sym(rand() < 0.5 ? 'user' : 'other')]); }
+        }
+        const before = shape(t.root);
+        const updated = buildTree(next, q, t);
+        // The last tree is never changed by an update.
+        expect(shape(t.root)).toEqual(before);
+        const full = buildTree(next, q);
+        expect(shape(updated.root)).toEqual(shape(full.root));
+        expect(updated.layers).toEqual(full.layers);
+        files = next;
+        t = updated;
+      }
+    });
+  }
+
+  it('keeps every folder and row outside the changed file folders the same object', () => {
+    const files = byPath(['src/ui/a.ts', 'src/ui/b.ts', 'src/api/c.ts', 'lib/d.ts', 'e.ts'].map(p => file(p)));
+    const t = buildTree(files, '');
+    const next = { ...files, 'src/ui/a.ts': file('src/ui/a.ts', [sym('a')]) };
+    const u = buildTree(next, '', t);
+    const at = (n: DirNode, path: string) => n.dirs.find(d => d.path === path)!;
+    expect(u.root).not.toBe(t.root);
+    expect(at(u.root, 'lib')).toBe(at(t.root, 'lib'));
+    expect(at(at(u.root, 'src'), 'src/api')).toBe(at(at(t.root, 'src'), 'src/api'));
+    expect(at(u.root, 'src')).not.toBe(at(t.root, 'src'));
+    const ui = at(at(u.root, 'src'), 'src/ui');
+    expect(ui.rows[1]).toBe(at(at(t.root, 'src'), 'src/ui').rows[1]);
+    expect(ui.rows[0].file).toBe(next['src/ui/a.ts']);
+    expect(u.root.rows[0]).toBe(t.root.rows[0]);
+    // Nothing changed: the same tree.
+    expect(buildTree(next, '', u)).toBe(u);
+  });
+
+  it('drops folders a removal empties, up to the first one that still holds something', () => {
+    const files = byPath(['a/b/c/x.ts', 'a/y.ts', 'z.ts'].map(p => file(p)));
+    const t = buildTree(files, '');
+    const { ['a/b/c/x.ts']: _gone, ...rest } = files;
+    const u = buildTree(rest, '', t);
+    expect(names(u.root)).toEqual(['a/', 'z.ts']);
+    expect(names(u.root.dirs[0])).toEqual(['y.ts']);
+    expect(u.root.count).toBe(2);
+    // And adding it back builds the chain again.
+    const v = buildTree(files, '', u);
+    expect(names(v.root.dirs[0])).toEqual(['b/', 'y.ts']);
+    expect(v.root.dirs[0].dirs[0].dirs[0].rows[0].file).toBe(files['a/b/c/x.ts']);
+  });
+
+  it('a new filter, or many changed files, builds in full', () => {
+    const files = byPath(['a/x.ts', 'a/user.ts', 'b/y.ts'].map(p => file(p)));
+    const t = buildTree(files, '');
+    const f = buildTree(files, 'user', t);
+    expect(names(f.root)).toEqual(['a/']);
+    expect(f.root.dirs[0]).not.toBe(t.root.dirs[0]);
+    const all = byPath(Object.keys(files).map(p => file(p, [sym('n')])));
+    const u = buildTree(all, '', t);
+    expect(shape(u.root)).toEqual(shape(buildTree(all, '').root));
+  });
+
+  it('updates one file in a 5,000-file tree faster than a full build', () => {
+    const paths: string[] = [];
+    for (let i = 0; i < 5000; i++) paths.push(`src/m${i % 40}/sub${i % 7}/deep${i % 3}/file-${i}.ts`);
+    const files = byPath(paths.map(p => file(p)));
+    let t = buildTree(files, '');
+    let full = Infinity, upd = Infinity;
+    for (let i = 0; i < 5; i++) {
+      const p = paths[i * 97];
+      const next = { ...files, [p]: file(p, [sym(`s${i}`)]) };
+      let t0 = performance.now();
+      buildTree(next, '');
+      full = Math.min(full, performance.now() - t0);
+      t0 = performance.now();
+      t = buildTree(next, '', t);
+      upd = Math.min(upd, performance.now() - t0);
+    }
+    console.log(`[tree perf] one edit in 5,000 files: update ${upd.toFixed(2)} ms, full build ${full.toFixed(2)} ms`);
+    expect(upd).toBeLessThan(full);
   });
 });
 

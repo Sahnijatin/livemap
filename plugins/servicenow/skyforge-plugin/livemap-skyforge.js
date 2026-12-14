@@ -4,9 +4,12 @@
 import fs2 from "node:fs";
 import path3 from "node:path";
 
-// src/shared/tools.ts
-var rec = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : {};
+// src/shared/values.ts
+var isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var str = (v) => typeof v === "string" && v ? v : void 0;
+var rec = (v) => isObj(v) ? v : {};
+
+// src/shared/tools.ts
 var FAMILIES = {
   read: ["read", "read_file", "view"],
   write: ["write", "write_file", "create_file"],
@@ -233,8 +236,6 @@ function classifyTool(name, input, opts = {}) {
 }
 
 // src/proxy/capture.ts
-var rec2 = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : {};
-var str2 = (v) => typeof v === "string" && v ? v : void 0;
 var REDACTED = "[redacted]";
 var SECRET_KEY = /(password|passwd|passphrase|pwd|token|secret|apikey|privatekey|credentials?|cookie)\d*$/;
 var AUTH_KEYS = /* @__PURE__ */ new Set(["auth", "authorization"]);
@@ -284,29 +285,29 @@ function redact(v, depth = 0) {
   return out;
 }
 function argNames(args) {
-  const o = rec2(args);
+  const o = rec(args);
   const keys = Object.keys(o);
-  const inner = rec2(o.args);
+  const inner = rec(o.args);
   return Object.keys(inner).length ? [...keys, ...Object.keys(inner).map((k) => `args.${k}`)] : keys;
 }
 function safeArgs(name, args) {
   const c = classifyTool(name, args);
-  const a = rec2(c.args);
-  const table = str2(a.table) ?? str2(a.table_name) ?? str2(a.tableName);
+  const a = rec(c.args);
+  const table = str(a.table) ?? str(a.table_name) ?? str(a.tableName);
   const secret = isSecretTable(table) || c.targets.some((t) => isSecretTable(t.table));
   if (!c.inner) return secret ? namesOnly(args) : redact(args);
   const { args: inner } = unwrapTool(name, args);
-  const rest = { ...rec2(args) };
+  const rest = { ...rec(args) };
   delete rest.args;
   const safeInner = typeof inner === "string" || secret ? namesOnly(inner) : redact(inner);
   return { ...redact(rest), args: safeInner };
 }
 function resultPayload(result) {
-  const r = rec2(result);
+  const r = rec(result);
   if (r.structuredContent !== void 0) return r.structuredContent;
   const content = Array.isArray(r.content) ? r.content : [];
   for (const c of content) {
-    const t = rec2(c);
+    const t = rec(c);
     if (t.type !== "text" || typeof t.text !== "string") continue;
     const s = t.text.trimStart();
     if (s.startsWith("{") || s.startsWith("[")) {
@@ -322,13 +323,13 @@ function resultPayload(result) {
 }
 function outcome(result, rpcError, shallow = false) {
   const cut = (s) => redactText(s.length > MAX_ERROR ? s.slice(0, MAX_ERROR) : s);
-  if (rpcError !== void 0) return { ok: false, error: cut(str2(rec2(rpcError).message) ?? "error") };
-  const r = rec2(result);
+  if (rpcError !== void 0) return { ok: false, error: cut(str(rec(rpcError).message) ?? "error") };
+  const r = rec(result);
   if (shallow) return r.isError === true ? { ok: false, error: "error" } : { ok: true };
   const payload = resultPayload(result);
-  const p = rec2(payload);
+  const p = rec(payload);
   if (r.isError === true || p.success === false) {
-    const msg = str2(p.error) ?? str2(rec2(p.error).message) ?? str2(p.message) ?? (typeof payload === "string" ? payload : void 0) ?? "error";
+    const msg = str(p.error) ?? str(rec(p.error).message) ?? str(p.message) ?? (typeof payload === "string" ? payload : void 0) ?? "error";
     return { ok: false, error: cut(msg) };
   }
   return { ok: true };
@@ -338,21 +339,21 @@ var CONTEXT_TOOLS = /* @__PURE__ */ new Set(["sn_session_context", "sn_get_insta
 var USER_KEYS = ["user_name", "username", "userName", "user_id", "user"];
 var SYS_ID2 = /^[0-9a-f]{32}$/i;
 function userOf(payload) {
-  for (const o of [rec2(payload), rec2(rec2(payload).data), rec2(rec2(rec2(payload).result).data), rec2(rec2(rec2(payload).data).user)]) {
+  for (const o of [rec(payload), rec(rec(payload).data), rec(rec(rec(payload).result).data), rec(rec(rec(payload).data).user)]) {
     for (const k of USER_KEYS) {
       const v = o[k];
-      const s = str2(v) ?? str2(rec2(v).value) ?? str2(rec2(v).user_name);
+      const s = str(v) ?? str(rec(v).value) ?? str(rec(v).user_name);
       if (s && !SYS_ID2.test(s)) return s;
     }
   }
   return void 0;
 }
 function updateSetOf(payload) {
-  const tops = [rec2(payload), rec2(rec2(payload).data), rec2(rec2(rec2(payload).result).data)];
+  const tops = [rec(payload), rec(rec(payload).data), rec(rec(rec(payload).result).data)];
   for (const t of tops) {
-    for (const o of [rec2(t.update_set), rec2(t.current), rec2(t.current_update_set), t]) {
-      const sysId = str2(o.sys_id) ?? str2(rec2(o.sys_id).value);
-      const name = str2(o.name) ?? str2(rec2(o.name).value);
+    for (const o of [rec(t.update_set), rec(t.current), rec(t.current_update_set), t]) {
+      const sysId = str(o.sys_id) ?? str(rec(o.sys_id).value);
+      const name = str(o.name) ?? str(rec(o.name).value);
       if (sysId && SYS_ID2.test(sysId)) return { sysId, ...name ? { name } : {} };
     }
   }
@@ -368,7 +369,7 @@ var SessionContext = class {
   /** Learns from one finished call; `real` is the inner tool of a gateway call. */
   learn(real, args, payload, ok) {
     if (!ok) return;
-    const a = rec2(args);
+    const a = rec(args);
     const fromResult = () => updateSetOf(payload);
     const set = (u) => {
       if (u && (u.sysId || u.name || u.unknown)) this.updateSet = u;
@@ -378,29 +379,29 @@ var SessionContext = class {
       case "sn_get_instance_info": {
         const u = userOf(payload);
         if (u) this.user = u;
-        const inst = str2(rec2(rec2(payload).data).instance_name) ?? str2(rec2(payload).instance_name);
+        const inst = str(rec(rec(payload).data).instance_name) ?? str(rec(payload).instance_name);
         if (inst && !this.instance) this.instance = inst;
         return;
       }
       case "sn_update_set_manage": {
-        const action = str2(a.action)?.toLowerCase();
+        const action = str(a.action)?.toLowerCase();
         const r = fromResult();
         if (action === "current") set(r);
-        else if (action === "create") set({ ...r?.sysId ? { sysId: r.sysId } : {}, ...str2(a.name) ?? r?.name ? { name: str2(a.name) ?? r?.name } : {} });
+        else if (action === "create") set({ ...r?.sysId ? { sysId: r.sysId } : {}, ...str(a.name) ?? r?.name ? { name: str(a.name) ?? r?.name } : {} });
         else if (action === "switch") {
-          const sysId = str2(a.update_set_id) ?? str2(a.sys_id) ?? r?.sysId;
-          const name = r?.name ?? str2(a.name);
+          const sysId = str(a.update_set_id) ?? str(a.sys_id) ?? r?.sysId;
+          const name = r?.name ?? str(a.name);
           set(sysId || name ? { ...sysId ? { sysId } : {}, ...name ? { name } : {} } : { unknown: true });
         }
         return;
       }
       case "sn_update_set_query": {
-        if (str2(a.action)?.toLowerCase() === "current") set(fromResult());
+        if (str(a.action)?.toLowerCase() === "current") set(fromResult());
         return;
       }
       case "sn_ensure_active_update_set": {
         const r = fromResult();
-        const name = str2(a.name) ?? r?.name;
+        const name = str(a.name) ?? r?.name;
         set({ ...r?.sysId ? { sysId: r.sysId } : {}, ...name ? { name } : {} });
         return;
       }
@@ -654,8 +655,8 @@ var HookPoster = class {
 };
 
 // plugins/servicenow/skyforge-plugin/plugin.ts
-var rec3 = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : {};
-var str3 = (v) => typeof v === "string" && v ? v : void 0;
+var rec2 = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : {};
+var str2 = (v) => typeof v === "string" && v ? v : void 0;
 var STATE = /* @__PURE__ */ Symbol.for("livemap.skyforge-plugin.v1");
 var MAX_KEEP = 2e3;
 var MAX_HELD = 200;
@@ -687,12 +688,12 @@ var send = (s, e) => {
   if (e) s.poster.send(e);
 };
 function sendPart(s, part, sessionId) {
-  const id = str3(part.id);
-  const end = rec3(part.time).end;
+  const id = str2(part.id);
+  const end = rec2(part.time).end;
   if (!id || typeof end !== "number" || s.posted.has(id)) return;
   s.posted.add(id);
   bounded(s.posted);
-  send(s, buildText("message", str3(part.sessionID) ?? sessionId ?? "", end, str3(part.text), id));
+  send(s, buildText("message", str2(part.sessionID) ?? sessionId ?? "", end, str2(part.text), id));
 }
 var contextOf = (s, sessionId) => {
   let c = s.contexts.get(sessionId);
@@ -709,7 +710,7 @@ var LivemapSkyforge = async () => {
   return {
     "tool.execute.before": async (input, output) => {
       try {
-        const name = str3(input?.tool);
+        const name = str2(input?.tool);
         if (!name || !isNexusTool(name) || !input.sessionID || !input.callID) return;
         const key = `${input.sessionID}\0${input.callID}`;
         if (s.calls.has(key) || s.done.has(key)) return;
@@ -721,7 +722,7 @@ var LivemapSkyforge = async () => {
     },
     "tool.execute.after": async (input, output) => {
       try {
-        const name = str3(input?.tool);
+        const name = str2(input?.tool);
         if (!name || !isNexusTool(name) || !input.sessionID || !input.callID) return;
         const key = `${input.sessionID}\0${input.callID}`;
         if (s.done.has(key)) return;
@@ -752,11 +753,11 @@ var LivemapSkyforge = async () => {
     },
     "chat.message": async (input, output) => {
       try {
-        const msg = rec3(output?.message);
-        const id = str3(msg.id);
-        const sessionId = str3(input?.sessionID) ?? str3(msg.sessionID);
+        const msg = rec2(output?.message);
+        const id = str2(msg.id);
+        const sessionId = str2(input?.sessionID) ?? str2(msg.sessionID);
         if (!sessionId) return;
-        const created = typeof rec3(msg.time).created === "number" ? rec3(msg.time).created : void 0;
+        const created = typeof rec2(msg.time).created === "number" ? rec2(msg.time).created : void 0;
         const textId = id ?? (created !== void 0 ? `${sessionId}:${created}` : void 0);
         if (textId && s.posted.has(textId)) return;
         if (textId) {
@@ -768,40 +769,40 @@ var LivemapSkyforge = async () => {
           bounded(s.roles);
           s.held.delete(id);
         }
-        const text = (output?.parts ?? []).map(rec3).filter((p) => p.type === "text" && !p.synthetic && !p.ignored).map((p) => str3(p.text) ?? "").join("\n");
+        const text = (output?.parts ?? []).map(rec2).filter((p) => p.type === "text" && !p.synthetic && !p.ignored).map((p) => str2(p.text) ?? "").join("\n");
         send(s, buildText("prompt", sessionId, created ?? Date.now(), text, textId));
       } catch {
       }
     },
     event: async (input) => {
       try {
-        const e = rec3(input?.event);
-        const props = rec3(e.properties);
+        const e = rec2(input?.event);
+        const props = rec2(e.properties);
         if (e.type === "message.updated") {
-          const info = rec3(props.info);
-          const id = str3(info.id);
-          const role = str3(info.role);
+          const info = rec2(props.info);
+          const id = str2(info.id);
+          const role = str2(info.role);
           if (!id || !role) return;
           s.roles.set(id, role);
           bounded(s.roles);
           const waiting = s.held.get(id);
           s.held.delete(id);
-          if (waiting && role === "assistant") for (const part of waiting) sendPart(s, part, str3(props.sessionID));
+          if (waiting && role === "assistant") for (const part of waiting) sendPart(s, part, str2(props.sessionID));
         } else if (e.type === "message.part.updated") {
-          const part = rec3(props.part);
-          const id = str3(part.id);
-          const messageId = str3(part.messageID);
-          if (part.type !== "text" || typeof rec3(part.time).end !== "number" || !id || !messageId || s.posted.has(id) || part.synthetic) return;
+          const part = rec2(props.part);
+          const id = str2(part.id);
+          const messageId = str2(part.messageID);
+          if (part.type !== "text" || typeof rec2(part.time).end !== "number" || !id || !messageId || s.posted.has(id) || part.synthetic) return;
           const role = s.roles.get(messageId);
-          if (role === "assistant") sendPart(s, part, str3(props.sessionID));
+          if (role === "assistant") sendPart(s, part, str2(props.sessionID));
           else if (role === void 0) {
             const list = s.held.get(messageId) ?? [];
-            if (!list.some((p) => p.id === id)) list.push({ ...part, ...str3(props.sessionID) && !str3(part.sessionID) ? { sessionID: props.sessionID } : {} });
+            if (!list.some((p) => p.id === id)) list.push({ ...part, ...str2(props.sessionID) && !str2(part.sessionID) ? { sessionID: props.sessionID } : {} });
             s.held.set(messageId, list);
             while (s.held.size > MAX_HELD) s.held.delete(s.held.keys().next().value);
           }
         } else if (e.type === "session.idle") {
-          const sessionId = str3(props.sessionID);
+          const sessionId = str2(props.sessionID);
           if (!sessionId) return;
           const now = Date.now();
           const last = s.idleAt.get(sessionId);

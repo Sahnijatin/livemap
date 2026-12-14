@@ -1,6 +1,7 @@
 import type { HighlighterCore, LanguageInput, ThemedToken } from 'shiki/core';
 import { EXPORT_GRAMMARS_ID, type ExportGrammars } from '@shared/export.js';
 import { grammarId } from '@shared/grammars.js';
+import { gunzipBase64 } from './gunzip';
 import type { Lang } from '@shared/types.js';
 
 /**
@@ -48,17 +49,14 @@ const THEME = 'livemap';
 let highlighter: Promise<HighlighterCore> | null = null;
 const loaded = new Map<string, Promise<boolean>>();
 
-let grammars: ExportGrammars | null | undefined;
-/** An export's embedded grammars, or null when it has none (`--no-code`). */
-function embedded(): ExportGrammars | null {
-  if (grammars === undefined) {
-    try {
-      const el = document.getElementById(EXPORT_GRAMMARS_ID);
-      grammars = el ? (JSON.parse(el.textContent ?? '') as ExportGrammars) : null;
-    } catch {
-      grammars = null;
-    }
-  }
+let grammars: Promise<ExportGrammars | null> | null = null;
+/** An export's embedded grammars (gzip JSON in base64), or null when it has none (`--no-code`). Decoded once. */
+function embedded(): Promise<ExportGrammars | null> {
+  grammars ??= (async () => {
+    const el = document.getElementById(EXPORT_GRAMMARS_ID);
+    if (!el) return null;
+    return JSON.parse(await gunzipBase64(el.textContent ?? '')) as ExportGrammars;
+  })().catch(() => null);
   return grammars;
 }
 
@@ -70,7 +68,7 @@ function getHighlighter(): Promise<HighlighterCore> {
       import('shiki/core'),
       import('shiki/engine/oniguruma'),
     ]);
-    const page = import.meta.env.MODE === 'export' ? embedded()! : null;
+    const page = import.meta.env.MODE === 'export' ? (await embedded())! : null;
     return createHighlighterCore({
       themes: [createCssVariablesTheme({ name: THEME, variablePrefix: '--shiki-', fontStyle: true })],
       langs: (page?.langs ?? []) as LanguageInput[],
@@ -93,7 +91,7 @@ function ready(hl: HighlighterCore, id: string): Promise<boolean> {
 /** Tokens per line, or null when the language is not supported or highlighting failed. */
 export async function highlight(code: string, lang: Lang, path: string): Promise<ThemedToken[][] | null> {
   const id = grammarId(lang, path);
-  if (import.meta.env.MODE === 'export' ? !embedded()?.langs.some(g => g.name === id) : !LANGS[id]) return null;
+  if (import.meta.env.MODE === 'export' ? !(await embedded())?.langs.some(g => g.name === id) : !LANGS[id]) return null;
   try {
     const hl = await getHighlighter();
     if (import.meta.env.MODE !== 'export' && !(await ready(hl, id))) return null;

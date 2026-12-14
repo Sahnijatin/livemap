@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { isSecretEnvPath, SECRET_NAME_ALT } from '../engine/languages.js';
 import { classifyTool, familyOf, takesLocalPaths, unwrapTool, type RecordTarget, type ToolAccess, type ToolClass } from '../shared/tools.js';
+import { str } from '../shared/values.js';
 
 const MAX_LABEL = 160;
 /** Stored in place of a shell command that names a secret env file. */
@@ -16,7 +17,6 @@ export const toolFamily = familyOf;
 
 const rec = (input: unknown): Record<string, unknown> =>
   input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 
 function trunc(s: string): string {
   return s.length <= MAX_LABEL ? s : s.slice(0, MAX_LABEL - 1) + '…';

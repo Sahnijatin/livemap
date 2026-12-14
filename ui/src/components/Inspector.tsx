@@ -9,15 +9,13 @@ import { INERT, focusOpener, shownLayout } from '../panels';
 
 let Detail: typeof import('./FileDetail').FileDetail | undefined;
 let loading: Promise<boolean> | undefined;
-/** Where the file view comes from (tests swap in a failing loader). */
-export const detailLoader = { load: () => import('./FileDetail') };
 /**
  * Loads the file view (FileDetail.tsx, with the code view); resolves to whether it is in place. The Inspector starts
  * this on mount, right after first paint, so it is there before a file can be selected. A failed load shows a Retry
  * button and is tried again on the next selection of any file.
  */
 export function loadDetail(): Promise<boolean> {
-  loading ??= detailLoader.load().then(m => { Detail = m.FileDetail; return true; }, () => { loading = undefined; return false; });
+  loading ??= import('./FileDetail').then(m => { Detail = m.FileDetail; return true; }, () => { loading = undefined; return false; });
   return loading;
 }
 

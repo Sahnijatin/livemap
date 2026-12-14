@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EXPORT_GRAMMARS_ID, type ExportGrammars } from '@shared/export.js';
 import { grammarId, HIGHLIGHTED } from '@shared/grammars.js';
@@ -12,11 +13,12 @@ async function load(mode: string): Promise<typeof import('./highlight')> {
   return import('./highlight');
 }
 
+/** Embeds the grammars as `livemap export` does: gzip JSON in base64. */
 function embed(g: ExportGrammars): void {
   const el = document.createElement('script');
-  el.type = 'application/json';
+  el.type = 'application/octet-stream';
   el.id = EXPORT_GRAMMARS_ID;
-  el.textContent = JSON.stringify(g);
+  el.textContent = gzipSync(JSON.stringify(g)).toString('base64');
   document.body.append(el);
 }
 
@@ -43,6 +45,16 @@ describe('highlight in an export (#17)', () => {
     expect(tokens![0].length).toBeGreaterThan(1);
     // A language the page does not embed shows plain text.
     expect(await highlight('x = 1', 'python', 'b.py')).toBeNull();
+  });
+
+  it('shows plain text when the embedded grammars cannot be decoded', async () => {
+    const el = document.createElement('script');
+    el.type = 'application/octet-stream';
+    el.id = EXPORT_GRAMMARS_ID;
+    el.textContent = 'bm90IGd6aXA=';
+    document.body.append(el);
+    const { highlight } = await load('export');
+    expect(await highlight('const a = 1;', 'typescript', 'a.ts')).toBeNull();
   });
 
   it('shows plain text when the page embeds no grammars (--no-code)', async () => {
