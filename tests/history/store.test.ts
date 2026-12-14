@@ -78,7 +78,7 @@ describe('projectDir', () => {
 
 describe('RECORDED_TYPES', () => {
   it('records data messages and never hello or indexing', async () => {
-    expect([...RECORDED_TYPES].sort()).toEqual(['agentEvent', 'agentEvents', 'attribution', 'change', 'control', 'domain', 'fileSummary', 'files', 'session', 'summary', 'usedBy']);
+    expect([...RECORDED_TYPES].sort()).toEqual(['agentEvent', 'agentEvents', 'attribution', 'change', 'control', 'domain', 'fileSummary', 'files', 'session', 'summary', 'usedBy', 'usedByDelta']);
     const store = await open();
     await store.startRun(startState());
     expect(store.append({ type: 'indexing', done: 1, total: 2 })).toBe(-1);

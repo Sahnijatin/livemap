@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { ApiRoute, DomainIndex, Table } from '@shared/domain.js';
 import type { HistoryStatus, SourceStatus, UsedByEntry, WireMessage } from '@shared/protocol.js';
-import { patchChanges, withFileSummary, type ProjectState } from '@shared/state.js';
+import { applyUsedByDelta, patchChanges, withFileSummary, type ProjectState } from '@shared/state.js';
 import { emptySummaries, type SummariesState } from '@shared/summaries.js';
 import type { AgentEvent, AgentSession, ChangeSummary, ControlState, Dep, FileModel } from '@shared/types.js';
 import { LARGE_PROJECT, codeFileCount, edgeBaseline, type Level } from './map/mapBase';
@@ -472,6 +472,9 @@ export const useStore = create<StoreState>()((set, get) => ({
       }
       case 'usedBy':
         set({ usedBy: msg.usedBy });
+        return;
+      case 'usedByDelta':
+        set({ usedBy: applyUsedByDelta(get().usedBy, msg) });
         return;
       case 'domain':
         set({ domain: msg.domain, routesByFile: routesByFileOf(msg.domain) });

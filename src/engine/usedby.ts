@@ -1,5 +1,5 @@
 import type { FileModel } from '../shared/types.js';
-import type { UsedByEntry } from '../shared/protocol.js';
+import type { UsedByDelta, UsedByEntry } from '../shared/protocol.js';
 import { cmp } from './paths.js';
 
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -28,7 +28,7 @@ function tokensOf(path: string, text: string, cache: TokenCache): Set<string> {
  * regex. The index is rebuilt every second during edits while almost every importer's text is
  * unchanged, so pass the same `cache` each time; entries for files no longer in `files` are dropped.
  */
-export function buildUsedBy(files: FileModel[], contents: (p: string) => string | null, cache: TokenCache = new Map()): UsedByEntry[] {
+export function buildUsedBy(files: FileModel[], contents: (p: string) => string | null, cache: TokenCache = new Map(), prune = true): UsedByEntry[] {
   const importers = new Map<string, string[]>();
   for (const f of files) {
     for (const target of f.imports.local) {
@@ -70,7 +70,87 @@ export function buildUsedBy(files: FileModel[], contents: (p: string) => string 
       if (usedIn.length) out.push({ file: f.path, symbol: name, usedIn: [...new Set(usedIn)].sort(cmp) });
     }
   }
-  const listed = new Set(files.map(f => f.path));
-  for (const p of cache.keys()) if (!listed.has(p)) cache.delete(p);
+  if (prune) {
+    const listed = new Set(files.map(f => f.path));
+    for (const p of cache.keys()) if (!listed.has(p)) cache.delete(p);
+  }
   return out.sort((a, b) => cmp(a.file, b.file) || cmp(a.symbol, b.symbol));
+}
+
+
+/**
+ * The used-by index kept up to date per change (#54). An exporter's entries depend only on its own exported
+ * names, on which files import it, and on those importers' texts, so after a change only the changed files
+ * and every file they import (before or after) are recomputed. `delta` lists exactly those exporters, which
+ * is what the server sends instead of the whole index.
+ */
+export class UsedByIndex {
+  private readonly cache: TokenCache = new Map();
+  /** Entries per exporter, each list sorted by symbol. */
+  private byFile = new Map<string, UsedByEntry[]>();
+  /** Local imports per file, as last indexed. */
+  private importsOf = new Map<string, string[]>();
+  /** Importers per imported file. */
+  private importers = new Map<string, Set<string>>();
+
+  /** Rebuilds everything from `files`. */
+  reset(files: FileModel[], contents: (p: string) => string | null): void {
+    this.byFile.clear();
+    this.importsOf.clear();
+    this.importers.clear();
+    for (const f of files) this.link(f.path, f.imports.local);
+    for (const e of buildUsedBy(files, contents, this.cache)) {
+      const list = this.byFile.get(e.file);
+      if (list) list.push(e); else this.byFile.set(e.file, [e]);
+    }
+  }
+
+  /**
+   * Brings the index up to date after `changed` paths (edited, created, deleted, or with new imports) and
+   * returns what changed. `get` and `contents` read the current model.
+   */
+  update(changed: Iterable<string>, get: (p: string) => FileModel | undefined, contents: (p: string) => string | null): UsedByDelta {
+    const redo = new Set<string>();
+    for (const p of changed) {
+      redo.add(p);
+      for (const t of this.importsOf.get(p) ?? []) redo.add(t);
+      const f = get(p);
+      this.unlink(p);
+      if (f) {
+        this.link(p, f.imports.local);
+        for (const t of f.imports.local) redo.add(t);
+      } else {
+        this.cache.delete(p);
+      }
+    }
+    const usedBy: UsedByEntry[] = [];
+    for (const p of redo) {
+      const f = get(p);
+      const users = this.importers.get(p);
+      // Only p and its importers: the cache keeps every other file's tokens (no pruning on a partial build).
+      const part = f && users ? [f, ...[...users].flatMap(u => { const m = get(u); return m && m.path !== p ? [m] : []; })] : [];
+      const entries = part.length ? buildUsedBy(part, contents, this.cache, false).filter(e => e.file === p) : [];
+      if (entries.length) this.byFile.set(p, entries); else this.byFile.delete(p);
+      usedBy.push(...entries);
+    }
+    return { files: [...redo].sort(cmp), usedBy };
+  }
+
+  /** The whole index, sorted like buildUsedBy's. */
+  all(): UsedByEntry[] {
+    return [...this.byFile.keys()].sort(cmp).flatMap(f => this.byFile.get(f)!);
+  }
+
+  private link(p: string, targets: string[]): void {
+    this.importsOf.set(p, targets);
+    for (const t of targets) {
+      const set = this.importers.get(t);
+      if (set) set.add(p); else this.importers.set(t, new Set([p]));
+    }
+  }
+
+  private unlink(p: string): void {
+    for (const t of this.importsOf.get(p) ?? []) this.importers.get(t)?.delete(p);
+    this.importsOf.delete(p);
+  }
 }

@@ -1,5 +1,5 @@
 import type { DomainIndex } from './domain.js';
-import type { ServerMessage } from './protocol.js';
+import type { ServerMessage, UsedByDelta, UsedByEntry } from './protocol.js';
 import type { AgentEvent, AgentSession, ChangeSummary, FileModel } from './types.js';
 import { emptySummaries, type FileSummary } from './summaries.js';
 
@@ -68,6 +68,8 @@ export function applyMessage(state: ProjectState, msg: ServerMessage): ProjectSt
       return { ...state, changes: appendCapped<ChangeSummary>(state.changes, msg.change, MAX_CHANGES), files: upsertFiles(state.files, msg.files, msg.removed) };
     case 'usedBy':
       return { ...state, usedBy: msg.usedBy };
+    case 'usedByDelta':
+      return { ...state, usedBy: applyUsedByDelta(state.usedBy, msg) };
     case 'domain':
       return { ...state, domain: msg.domain };
     case 'indexing':
@@ -136,4 +138,14 @@ function patchChange(state: ProjectState, id: number, patch: Partial<ChangeSumma
 /** A hello's sessions keyed by id, last one winning, as the UI store's record does. */
 function dedupeSessions(sessions: AgentSession[]): AgentSession[] {
   return [...new Map(sessions.map(s => [s.id, s])).values()];
+}
+
+const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** `usedBy` with the entries of the delta's files replaced by its entries, ordered by file, then symbol. */
+export function applyUsedByDelta(usedBy: UsedByEntry[], delta: UsedByDelta): UsedByEntry[] {
+  if (!delta.files.length) return usedBy;
+  const redone = new Set(delta.files);
+  const kept = usedBy.filter(e => !redone.has(e.file));
+  return [...kept, ...delta.usedBy].sort((a, b) => byPath(a.file, b.file) || byPath(a.symbol, b.symbol));
 }

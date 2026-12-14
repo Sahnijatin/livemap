@@ -7,7 +7,7 @@ import type { ProjectModel } from '../engine/project.js';
 import type { Watcher } from '../engine/watcher.js';
 import type { AgentHub } from '../agents/hub.js';
 import type { Attributor } from '../agents/attribution.js';
-import { buildUsedBy, type TokenCache } from '../engine/usedby.js';
+import { UsedByIndex } from '../engine/usedby.js';
 import { buildDomainIndex, newDataRefCache } from '../engine/domain/build-index.js';
 import type { DomainIndex } from '../shared/domain.js';
 import type { HistoryStatus, ServerMessage, SourceStatus, UsedByEntry } from '../shared/protocol.js';
@@ -211,7 +211,9 @@ export async function startServer(opts: ServerOptions): Promise<LiveMapServer> {
   let indexing = { done: 0, total: 0 };
   let lastIndexingSent = 0;
   const changes: ChangeSummary[] = [];
-  let usedBy: UsedByEntry[] = [];
+  const usedByIndex = new UsedByIndex();
+  /** Paths changed since the last used-by update: the next update recomputes only what they affect. */
+  const usedByDirty = new Set<string>();
   const dataRefCache = newDataRefCache();
   let usedByAt = 0;
   let usedByTimer: NodeJS.Timeout | null = null;
@@ -220,7 +222,6 @@ export async function startServer(opts: ServerOptions): Promise<LiveMapServer> {
   const domainErrors = new Set<string>();
   let domainAt = 0;
   let domainTimer: NodeJS.Timeout | null = null;
-  const usedByTokens: TokenCache = new Map();
   /** The last recorded seq: what the live state (and so every hello) includes. */
   let seq = 0;
   let statusSent: HistoryStatus | null = null;
@@ -391,7 +392,7 @@ export async function startServer(opts: ServerOptions): Promise<LiveMapServer> {
   // A `livemap sn` mirror writes its manifests before the server starts.
   const sn = isSnMirror(model.root);
   const liveState = (): ProjectState => ({
-    root: model.root, name, files: model.all(), changes: [...changes], usedBy, domain, indexing: false,
+    root: model.root, name, files: model.all(), changes: [...changes], usedBy: usedByIndex.all(), domain, indexing: false,
     events: hub ? hub.events(HELLO_EVENTS) : [], sessions: hub ? hub.sessions() : [], control: hub ? hub.control.state() : { paused: false, flags: [] },
     summaries: summariesState(),
     ...(sn ? { sn: true } : {}),
@@ -413,17 +414,27 @@ export async function startServer(opts: ServerOptions): Promise<LiveMapServer> {
     }
     return hello(state);
   };
+  /** Rebuilds the whole used-by index (first scan, a reset). */
   const computeUsedBy = (): void => {
     usedByAt = Date.now();
-    usedBy = buildUsedBy(model.all(), p => model.content(p), usedByTokens);
+    usedByDirty.clear();
+    usedByIndex.reset(model.all(), p => model.content(p));
   };
-  const scheduleUsedBy = (): void => {
+  /**
+   * Updates the index for `paths` on a trailing timer and sends only the exporters it recomputed (#54):
+   * a large project's whole index is megabytes, sent and recorded every second during a burst otherwise.
+   */
+  const scheduleUsedBy = (paths: Iterable<string>): void => {
+    for (const p of paths) usedByDirty.add(p);
     if (usedByTimer) return;
     const wait = Math.max(0, usedByAt + USED_BY_INTERVAL_MS - Date.now());
     usedByTimer = setTimeout(() => {
       usedByTimer = null;
-      computeUsedBy();
-      broadcast({ type: 'usedBy', usedBy });
+      usedByAt = Date.now();
+      if (!usedByDirty.size) return;
+      const delta = usedByIndex.update([...usedByDirty], p => model.get(p), p => model.content(p));
+      usedByDirty.clear();
+      broadcast({ type: 'usedByDelta', ...delta });
     }, wait);
   };
 
@@ -477,14 +488,14 @@ export async function startServer(opts: ServerOptions): Promise<LiveMapServer> {
     const files = own ? [own, ...touched.filter(f => f.path !== own.path)] : touched;
     broadcast({ type: 'change', change, files, removed: change.kind === 'deleted' ? [change.path] : [] });
     summarizeAfter(change);
-    scheduleUsedBy();
+    scheduleUsedBy([change.path, ...touched.map(f => f.path)]);
     scheduleDomain();
   };
   watcher.on('change', onChange);
   const onTouched = (files: FileModel[], removed: string[] = []): void => {
     if (!isReady) return; // hello will carry the state
     broadcast({ type: 'files', files, removed });
-    scheduleUsedBy();
+    scheduleUsedBy([...files.map(f => f.path), ...removed]);
     scheduleDomain(); // routes and tables can arrive this way (re-indexing, mounts resolving after a burst)
   };
   watcher.on('touched', onTouched);
@@ -542,7 +553,7 @@ export async function startServer(opts: ServerOptions): Promise<LiveMapServer> {
     if (!isReady) return json(res, 503, { error: 'still indexing' });
     const focus = typeof v?.path === 'string' ? safeRelPath(v.path) ?? undefined : undefined;
     const context = buildAskContext({
-      name, files: model.all(), usedBy, domain, changes, question, ...(focus ? { focus } : {}),
+      name, files: model.all(), usedBy: usedByIndex.all(), domain, changes, question, ...(focus ? { focus } : {}),
       content: p => { const r = readText(p); return 'content' in r ? r.content : null; },
     });
     const r = await summarizer.ask(question, context);
