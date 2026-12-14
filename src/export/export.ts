@@ -101,7 +101,7 @@ async function sessionScope(store: HistoryStore, all: Rec[], id: string, firstSe
       case 'session': return m.session.id === id;
       case 'change': return changeIds.has(m.change.id);
       case 'attribution': case 'summary': return changeIds.has(m.changeId);
-      case 'hello': case 'files': case 'domain': case 'usedBy': case 'control': case 'fileSummary': return inSpan;
+      case 'hello': case 'files': case 'domain': case 'usedBy': case 'usedByDelta': case 'control': case 'fileSummary': return inSpan;
       default: return false;
     }
   };

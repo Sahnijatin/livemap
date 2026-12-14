@@ -420,7 +420,11 @@ describe('startServer: WebSocket', () => {
     expect(msg.files.map(f => f.path)).toContain('src/c.ts');
     expect(msg.removed).toEqual([]);
     expect(ofType(c, 'files')).toEqual([]);
-    await waitFor(() => ofType(c, 'usedBy').some(m => m.usedBy.some(e => e.file === 'src/b.ts' && e.usedIn.includes('src/c.ts'))), 3000);
+    await waitFor(() => ofType(c, 'usedByDelta').some(m => m.usedBy.some(e => e.file === 'src/b.ts' && e.usedIn.includes('src/c.ts'))), 3000);
+    // Only what the new file affects is sent: itself and the file it imports, never the whole index.
+    const delta = ofType(c, 'usedByDelta').find(m => m.files.includes('src/b.ts'))!;
+    expect(delta.files).toEqual(['src/b.ts', 'src/c.ts']);
+    expect(ofType(c, 'usedBy')).toEqual([]);
   });
 
   it('broadcasts files re-resolved after a burst (watcher "touched")', async () => {
@@ -457,7 +461,7 @@ describe('startServer: WebSocket', () => {
     expect(hello.files.map(f => f.path)).not.toContain('src/a.ts');
   });
 
-  it('throttles usedBy to at most once per second', async () => {
+  it('throttles used-by updates to at most once per second', async () => {
     const s = await boot();
     const c = connect(s.port, `?t=${s.token}`);
     await waitFor(() => c.msgs.length >= 1);
@@ -465,8 +469,8 @@ describe('startServer: WebSocket', () => {
       put(root, `src/n${i}.ts`, `import { b } from "./b";\nexport const n${i} = b;\n`);
       await waitFor(() => ofType(c, 'change').length >= i + 1);
     }
-    await waitFor(() => ofType(c, 'usedBy').some(m => m.usedBy.some(e => e.file === 'src/b.ts' && e.usedIn.includes('src/n3.ts'))), 4000);
-    const stamps = c.msgs.map((m, i) => (m.type === 'usedBy' ? c.times[i] : -1)).filter(t => t >= 0);
+    await waitFor(() => ofType(c, 'usedByDelta').some(m => m.usedBy.some(e => e.file === 'src/b.ts' && e.usedIn.includes('src/n3.ts'))), 4000);
+    const stamps = c.msgs.map((m, i) => (m.type === 'usedByDelta' ? c.times[i] : -1)).filter(t => t >= 0);
     expect(stamps.length).toBeGreaterThanOrEqual(1);
     for (let i = 1; i < stamps.length; i++) expect(stamps[i] - stamps[i - 1]).toBeGreaterThanOrEqual(950);
   });

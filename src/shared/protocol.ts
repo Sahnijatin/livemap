@@ -2,6 +2,8 @@ import type { DomainIndex } from './domain.js';
 import type { SummariesState, SummaryStatus } from './summaries.js';
 import type { FileModel, ChangeSummary, AgentEvent, AgentSession, ControlState, Attribution } from './types.js';
 export interface UsedByEntry { file: string; symbol: string; usedIn: string[] }
+/** Exporter files whose used-by entries were recomputed, and all their new entries. */
+export interface UsedByDelta { files: string[]; usedBy: UsedByEntry[] }
 /**
  * The recording's status: the seq range on disk and its times; `error` once recording has stopped. `off` marks
  * history the user turned off (`--no-history`, so the server has no store), as opposed to a failure, which
@@ -30,6 +32,8 @@ export type ServerMessage =
   /** A change and the file updates it caused, applied together. */
   | { type: 'change'; change: ChangeSummary; files: FileModel[]; removed: string[] }
   | { type: 'usedBy'; usedBy: UsedByEntry[] }
+  /** The used-by entries of `files` (exporters), replacing theirs; other files' entries are unchanged (#54). */
+  | ({ type: 'usedByDelta' } & UsedByDelta)
   | { type: 'domain'; domain: DomainIndex }
   | { type: 'indexing'; done: number; total: number }
   /** One agent event. Batches use `agentEvents`; this stays for single events, older history and exports. */

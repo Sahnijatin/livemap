@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { Suspense, lazy, useMemo } from 'react';
 import clsx from 'clsx';
 import type { AgentEvent } from '@shared/types.js';
 import { useStore } from '../store';
@@ -9,8 +9,10 @@ import { removeFlag } from '../api';
 import { READ_ONLY_TIP } from '../history';
 import { COUNTER_LABELS, CountUp, liveFlags, useLiveState } from './Activity';
 import { FlagBox } from './FlagBox';
-import { Guardrails } from './Guardrails';
 import { FlagIcon, GitIcon, LayerTile } from './icons';
+
+// Last in the view and not needed for first paint: its own chunk keeps the main chunk in budget.
+const Guardrails = lazy(() => import('./Guardrails').then(m => ({ default: m.Guardrails })));
 
 function YourFlags() {
   const flags = useStore(s => s.control.flags);
@@ -133,7 +135,7 @@ export function LiveSession() {
           <FlagBox target={null} />
         </div>
       )}
-      <Guardrails />
+      <Suspense fallback={null}><Guardrails /></Suspense>
       <div className="muted" style={{ fontSize: 12 }}>Select any file to see what is inside it, what it connects to, and why it changed.</div>
       {!replay && <a className="notices" href="/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener noreferrer">Third-party notices</a>}
     </>

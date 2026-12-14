@@ -212,6 +212,7 @@ Start `livemap sn` first. It prints how many events it found and sent, and how m
 |---|---|
 | `LIVEMAP_HOME` | Where LiveMap keeps its data. Default `~/.livemap`. |
 | `LIVEMAP_HISTORY_MB` | History size cap per project, in MB. Default 200. |
+| `LIVEMAP_WORKERS` | Worker threads that read and parse files during the first scan of a project with 400 files or more. Default: one per spare CPU core, at most 4. `0` reads and parses on the main thread. |
 | `LIVEMAP_SN_HOSTS` | Domains besides `service-now.com` and `servicenowservices.com` that a ServiceNow record's Open in ServiceNow link may point to, separated by commas. See [ServiceNow](servicenow.md#reading-the-inspector). |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | Keys for AI summaries when the config has no `apiKey`. |
 | `CLAUDE_CONFIG_DIR` | Where LiveMap looks for Claude Code transcripts. Default `~/.claude`. |
