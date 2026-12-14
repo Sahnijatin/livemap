@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { findRuntime, removeRuntime, runtimeDir, runtimeFor, writeRuntime } from '../../src/agents/runtime.js';
+import { findRuntime, livemapHome, removeRuntime, runtimeDir, runtimeFor, writeRuntime } from '../../src/agents/runtime.js';
 
 let home: string;
 let root: string;
@@ -26,6 +26,15 @@ afterEach(() => {
 describe('runtime file', () => {
   it('lives under <LIVEMAP_HOME>/run', () => {
     expect(runtimeDir()).toBe(path.join(home, 'run'));
+  });
+
+  it('falls back to ~/.livemap when LIVEMAP_HOME is unset or empty', () => {
+    for (const v of [undefined, '']) {
+      if (v === undefined) delete process.env.LIVEMAP_HOME;
+      else process.env.LIVEMAP_HOME = v;
+      expect(livemapHome()).toBe(path.join(os.homedir(), '.livemap'));
+      expect(runtimeDir()).toBe(path.join(os.homedir(), '.livemap', 'run'));
+    }
   });
 
   it('is named by the sha1 of the realpath of root and written with mode 0600 in a 0700 dir', () => {

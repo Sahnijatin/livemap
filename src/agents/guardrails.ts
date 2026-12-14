@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ignore from 'ignore';
 import type { AgentKind, GuardHit, GuardRule, GuardState } from '../shared/types.js';
+import { isObj } from '../shared/values.js';
 
 /** The user's rules file, relative to the project folder. LiveMap only reads it. */
 export const GUARDRAILS_FILE = '.livemap/guardrails.json';
@@ -22,7 +23,6 @@ export interface GuardCall {
 }
 export interface GuardMatch { target: string; pattern: string }
 
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** A list of non-empty strings (trimmed, capped), or an error text. Missing means empty. */
 function texts(v: unknown, key: string): string[] | string {

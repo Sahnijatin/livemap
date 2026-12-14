@@ -1,5 +1,4 @@
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+import { isObj, type Obj } from '../shared/values.js';
 
 function messageText(content: unknown): string {
   if (!Array.isArray(content)) return '';
