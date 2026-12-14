@@ -56,7 +56,7 @@ export class ProjectModel {
   /** Last clean-parse symbols per file; null until a file first parses cleanly. */
   private lastGood = new Map<string, CodeSymbol[] | null>();
   /** Symbols already being extracted by the scan's worker pool, taken by build in scan order. */
-  private prefetched = new Map<string, SymbolResult>();
+  private prefetched = new Map<string, SymbolResult>(); // replaced per scan, so late reads can't leak into it
   /** The built scan worker (dist/symbols-worker.js), or null to read and parse on the main thread. */
   private readonly workerFile: string | null;
   private isIgnored: IgnoreFn;
@@ -110,13 +110,16 @@ export class ProjectModel {
       const pool = openSymbolPool(files.length, this.workerFile);
       let unreadable = false;
       let done = 0;
+      const ahead = new Map<string, SymbolResult>();
+      this.prefetched = ahead;
       try {
         const realRoot = pool ? await this.realRoot().catch(() => undefined) : undefined;
         await this.eachAhead(files, async rel => {
           if (configs.has(rel)) return configs.get(rel)!;
           if (!pool) return this.read(rel);
           const { r, symbols } = await pool.read(this.root, rel, realRoot);
-          if (symbols) this.prefetched.set(rel, symbols);
+          // A read still out when a failed scan ends lands in that scan's own map, never in a later one's.
+          if (symbols) ahead.set(rel, symbols);
           return r;
         }, async (rel, r) => {
           if (r) {
@@ -129,7 +132,7 @@ export class ProjectModel {
           onProgress?.(++done, files.length);
         });
       } finally {
-        this.prefetched.clear();
+        this.prefetched = new Map();
         await pool?.close();
       }
       // A file that vanished or failed to read mid-scan must not stay resolvable as an import.
@@ -437,7 +440,8 @@ export class ProjectModel {
   private async symbolsFor(rel: string, lang: FileModel['lang'], text: string): Promise<{ symbols: CodeSymbol[]; parseError: boolean }> {
     const ahead = this.prefetched.get(rel);
     this.prefetched.delete(rel);
-    const { symbols, ok } = ahead ?? await fileSymbols(lang, text, rel);
+    // A parser throw is a failed parse, as in the worker pool, not a failed scan.
+    const { symbols, ok } = ahead ?? await fileSymbols(lang, text, rel).catch(() => ({ symbols: [], ok: false }));
     const good = this.lastGood.get(rel) ?? null;
     if (ok) {
       this.lastGood.set(rel, symbols);

@@ -93,6 +93,7 @@ const PORT_TRIES = 20;
 const MAX_CHANGES = 500;
 const HELLO_EVENTS = 500;
 const USED_BY_INTERVAL_MS = 1000;
+const USED_BY_RESYNC_MS = 5 * 60_000;
 const DOMAIN_INTERVAL_MS = 1000;
 const EMPTY_DOMAIN: DomainIndex = {
   routes: [], tables: [], dataRefs: [], stack: [], deps: [], scripts: [], env: [],
@@ -217,6 +218,8 @@ export async function startServer(opts: ServerOptions): Promise<LiveMapServer> {
   const dataRefCache = newDataRefCache();
   let usedByAt = 0;
   let usedByTimer: NodeJS.Timeout | null = null;
+  /** A full rebuild now and then, sending only what differs, so one missed change can't stay wrong (#54). */
+  let usedByResync: NodeJS.Timeout | null = null;
   let domain: DomainIndex = EMPTY_DOMAIN;
   let domainJson = JSON.stringify(EMPTY_DOMAIN);
   const domainErrors = new Set<string>();
@@ -716,6 +719,14 @@ export async function startServer(opts: ServerOptions): Promise<LiveMapServer> {
     ready(): void {
       if (isReady) return;
       computeUsedBy();
+      usedByResync = setInterval(() => {
+        if (closed || usedByTimer) return; // an update is due anyway; the next round checks
+        usedByAt = Date.now();
+        usedByDirty.clear();
+        const delta = usedByIndex.resync(model.all(), p => model.content(p));
+        if (delta.files.length) broadcast({ type: 'usedByDelta', ...delta });
+      }, USED_BY_RESYNC_MS);
+      usedByResync.unref();
       computeDomain();
       isReady = true;
       // The run starts before the first hello, so everything recorded after it builds on that hello's state.
@@ -737,6 +748,8 @@ export async function startServer(opts: ServerOptions): Promise<LiveMapServer> {
       watcher.off('reset', onReset);
       if (usedByTimer) clearTimeout(usedByTimer);
       usedByTimer = null;
+      if (usedByResync) clearInterval(usedByResync);
+      usedByResync = null;
       if (domainTimer) clearTimeout(domainTimer);
       domainTimer = null;
       if (statusTimer) clearTimeout(statusTimer);

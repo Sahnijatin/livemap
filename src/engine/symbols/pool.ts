@@ -66,7 +66,7 @@ export class SymbolPool {
       });
       const fail = () => this.breakPool();
       w.on('error', fail);
-      w.on('exit', code => { if (code !== 0) fail(); });
+      w.on('exit', fail); // any exit before close, even code 0, would strand its jobs
       this.workers.push(slot);
     }
   }

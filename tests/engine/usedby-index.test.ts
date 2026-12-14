@@ -75,4 +75,26 @@ describe('UsedByIndex', () => {
     expect(delta).toEqual({ files: ['a.ts', 'b.ts'], usedBy: [] });
     expect(index.all()).toEqual([{ file: 'c.ts', symbol: 'gamma', usedIn: ['d.ts'] }]);
   });
+
+  it('resync repairs a change the index missed and sends only what differs', () => {
+    const files = new Map<string, { model: FileModel; text: string }>([
+      ['a.ts', { model: file('a.ts', ['alpha'], []), text: 'export function alpha' }],
+      ['b.ts', { model: file('b.ts', [], ['a.ts']), text: 'alpha()' }],
+      ['c.ts', { model: file('c.ts', ['gamma'], []), text: 'export gamma' }],
+      ['d.ts', { model: file('d.ts', [], ['c.ts']), text: 'gamma()' }],
+    ]);
+    const all = () => [...files.values()].map(f => f.model);
+    const contents = (p: string) => files.get(p)?.text ?? null;
+    const index = new UsedByIndex();
+    index.reset(all(), contents);
+    let client = index.all();
+    expect(index.resync(all(), contents)).toEqual({ files: [], usedBy: [] });
+    // b.ts stops using alpha and nobody tells the index.
+    files.set('b.ts', { ...files.get('b.ts')!, text: 'nothing' });
+    const delta = index.resync(all(), contents);
+    expect(delta).toEqual({ files: ['a.ts'], usedBy: [] });
+    client = applyUsedByDelta(client, delta);
+    expect(client).toEqual(buildUsedBy(all(), contents));
+    expect(index.all()).toEqual(client);
+  });
 });

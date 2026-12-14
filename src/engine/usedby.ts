@@ -136,6 +136,21 @@ export class UsedByIndex {
     return { files: [...redo].sort(cmp), usedBy };
   }
 
+  /**
+   * Rebuilds everything and returns the exporters whose entries differ from what the index held: a safety net
+   * that repairs any change an update missed, without sending what is already right.
+   */
+  resync(files: FileModel[], contents: (p: string) => string | null): UsedByDelta {
+    const before = this.byFile;
+    this.byFile = new Map();
+    this.reset(files, contents);
+    const differ = new Set<string>();
+    for (const [p, list] of before) if (JSON.stringify(list) !== JSON.stringify(this.byFile.get(p))) differ.add(p);
+    for (const p of this.byFile.keys()) if (!before.has(p)) differ.add(p);
+    const files_ = [...differ].sort(cmp);
+    return { files: files_, usedBy: files_.flatMap(p => this.byFile.get(p) ?? []) };
+  }
+
   /** The whole index, sorted like buildUsedBy's. */
   all(): UsedByEntry[] {
     return [...this.byFile.keys()].sort(cmp).flatMap(f => this.byFile.get(f)!);

@@ -89,6 +89,19 @@ describe('symbol pool', () => {
       await pool.close();
     }
   });
+
+  it('falls back when a worker exits cleanly with jobs still out, instead of hanging', async () => {
+    writeProject(dir);
+    const quits = path.join(dir, 'quits-worker.mjs');
+    fs.writeFileSync(quits, 'import { parentPort } from "node:worker_threads";\nparentPort.once("message", () => process.exit(0));\n');
+    const pool = new SymbolPool(1, quits);
+    try {
+      const got = await Promise.all(['src/a.ts', 'src/b.ts'].map(rel => pool.read(dir, rel)));
+      expect(got.map(g => g.symbols?.symbols.map(s => s.name))).toEqual([['a', 'K'], ['b']]);
+    } finally {
+      await pool.close();
+    }
+  });
 });
 
 describe('scan with workers', () => {
@@ -111,5 +124,16 @@ describe('scan with workers', () => {
     fs.writeFileSync(path.join(dir, 'src/b.ts'), 'export const b = (x: number) => x * 3;\nexport function c() {}\n');
     const res = await pooled.update('src/b.ts', 'change');
     expect(res?.after?.symbols.map(s => s.name)).toEqual(['b', 'c']);
+  });
+
+  it('a scan that fails part way leaves no parsed symbols behind for later updates', async () => {
+    writeProject(dir, 60);
+    process.env.LIVEMAP_WORKERS = '2';
+    const model = new ProjectModel(dir, { workerFile: built });
+    await expect(model.scan(() => { throw new Error('stop'); })).rejects.toThrow('stop');
+    await new Promise(r => setTimeout(r, 300)); // reads still out when it failed land now
+    fs.writeFileSync(path.join(dir, 'gen/f1.ts'), 'export function fresh() {}\n');
+    const res = await model.update('gen/f1.ts', 'change');
+    expect(res?.after?.symbols.map(s => s.name)).toEqual(['fresh']);
   });
 });
