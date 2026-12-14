@@ -1,17 +1,60 @@
+/*
+ * The project lock: what it must do. Each line names the tests that hold it to that
+ * (tests/lock.test.ts unless marked cli-lock, which is tests/cli-lock.test.ts).
+ *
+ * Scope
+ *  1. One LiveMap per project root, keyed by the real path (symlinks and 8.3 names share a lock), not by
+ *     port: two on one root would share history and the runtime entry. Other roots run alongside.
+ *     ("lives under", "is shared by every path", cli-lock "refuses a second", "another project")
+ *  2. Locks live under LIVEMAP_HOME (default ~/.livemap), so each user has their own. `livemap sn` takes
+ *     the same lock through `serve`; `livemap export` reads the store read-only and takes none.
+ *  3. A lock that cannot be written (read-only home, a share without hard links) is not fatal: acquireLock
+ *     throws the filesystem's error and the CLI warns and runs without it. A lock that exists but cannot be
+ *     read throws too, and is never removed. ("never removes a lock it could not read")
+ *
+ * Taking it
+ *  4. Re-entrant: the holding process takes it again; a lock left with its own pid and no id is adopted and
+ *     given one. ("re-entrant", "adopts a lock left with its own pid")
+ *  5. A reader never sees an empty lock: a full temp file is hard-linked into place (link fails with EEXIST
+ *     like an O_EXCL create). A plain `wx` create would show an empty file for a moment, and an unreadable
+ *     lock counts as stale (6), so a racing starter could remove a lock that was just taken.
+ *  6. Stale, and replaced: pid dead, or content unreadable as a pid. ("replaces a stale lock", cli-lock
+ *     "replaces the stale lock of a killed instance"; Windows cannot clean up after a kill, so this is how
+ *     it recovers there)
+ *  7. A running pid may be reused by another program after a crash (#40). So the lock records a random id
+ *     and, once listening, its port; GET LOCK_PATH on that port answers with the id. Held when it answers
+ *     with this id. Stale when it answers with another id, or as something that is not LiveMap. When nothing
+ *     answers (still starting, shutting down after Ctrl+C, suspended), the heartbeat decides: touched within
+ *     LOCK_STALE_MS is held, older is stale. Without a port yet, the heartbeat alone decides.
+ *     (describe "the holder is told apart by its id", "is held without a port", "is stale once no heartbeat")
+ *  8. Locks without an id (older LiveMaps) with a port: held while anything accepts connections there,
+ *     whatever its age (a sleeping laptop); stale once nothing does. ("is held while something listens",
+ *     "is stale when nothing listens", cli-lock "replaces the lock of a killed instance whose pid ... reuses")
+ *  9. A pid of another user (EPERM) counts as running. ("is held when the pid belongs to another user")
+ * 10. Two starters that find the same stale lock must not both win: removal happens under a takeover mutex
+ *     and only if the lock is still exactly the stale one; the other waits and looks again, and throws
+ *     LockBusyError after TAKEOVER_WAIT_MS ("Another LiveMap is starting", docs/guide.md). A mutex whose pid
+ *     is dead, or that is older than MUTEX_STALE_MS (pid reused), is cleared without breaking a fresh one.
+ *     No temp or mutex file is left behind. ("waits for another starter", "clears a takeover mutex" x2)
+ *
+ * Holding it
+ * 11. A heartbeat touches each held lock every HEARTBEAT_MS, per root. ("keeps its lock fresh",
+ *     "keeps a heartbeat per lock")
+ * 12. setLockPort records the port (temp file and rename) only while this process holds the lock: `held`,
+ *     `lost` (another holds it) or `unknown` (unreadable); the CLI warns on the last two. ("records the port")
+ * 13. releaseLock removes the lock only when this process holds it, and never throws. ("is refused while
+ *     another live process holds it, and release leaves that lock alone")
+ *
+ * Not required: network shares. Pid checks there see only this machine, and a share that refuses hard
+ * links falls under 3.
+ */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import path from 'node:path';
 import { livemapHome, real } from './agents/runtime.js';
 
-/**
- * One LiveMap per project: `<LIVEMAP_HOME>/locks/<sha1(realpath root)>.lock` holds the owner's pid, a random
- * id, and its port once the server listens (`{"pid":N,"id":"…","port":P}`). The server answers
- * `GET /__livemap/lock` with that id, so a later starter can tell the holder from anything else that reuses
- * its pid or port. The holder also touches the file every `HEARTBEAT_MS`.
- * Two instances on one root would share history files and the runtime entry, so the second must not start.
- */
+/** `<LIVEMAP_HOME>/locks/<sha1(realpath root)>.lock`, holding `{"pid":N,"id":"…","port":P}` (port once listening). */
 export function lockFile(root: string): string {
   return path.join(livemapHome(), 'locks', `${crypto.createHash('sha1').update(real(root)).digest('hex')}.lock`);
 }
@@ -79,57 +122,45 @@ function pidRuns(pid: number): boolean {
   }
 }
 
-/** Whether something accepts TCP connections on 127.0.0.1:port within a short timeout. */
-function listening(port: number): Promise<boolean> {
-  return new Promise(resolve => {
-    const sock = net.connect({ host: '127.0.0.1', port });
-    const done = (ok: boolean) => { sock.destroy(); resolve(ok); };
-    sock.setTimeout(PROBE_MS, () => done(false));
-    sock.once('connect', () => done(true));
-    sock.once('error', () => done(false));
-  });
-}
-
 /**
- * What answers for lock `id` on `port`: `yes` when the server there names that id; `other` when a server
- * answers with another id or is not a LiveMap (the port was reused); `none` when nothing listens or nothing
- * answers in time (a LiveMap shutting down or suspended, or a silent service).
+ * What is on 127.0.0.1:`port`, asked for `LOCK_PATH`: `yes` when a LiveMap there answers with `id`; `other`
+ * when something answers otherwise (another id, or not a LiveMap); `silent` when a connection opens but no
+ * answer comes in time (a LiveMap suspended or shutting down, or a service that does not speak HTTP);
+ * `closed` when nothing accepts a connection in time.
  */
-function answers(port: number, id: string): Promise<'yes' | 'other' | 'none'> {
+function probe(port: number, id: string | null): Promise<'yes' | 'other' | 'silent' | 'closed'> {
   return new Promise(resolve => {
+    let connected = false;
     let settled = false;
-    const done = (r: 'yes' | 'other' | 'none') => { if (!settled) { settled = true; req.destroy(); resolve(r); } };
-    const req = http.get({ host: '127.0.0.1', port, path: LOCK_PATH, timeout: PROBE_MS }, res => {
+    const done = (r: 'yes' | 'other' | 'silent' | 'closed') => { if (!settled) { settled = true; req.destroy(); resolve(r); } };
+    const none = () => done(connected ? 'silent' : 'closed');
+    // No agent: a fresh socket each time, so its connect event says whether anything listens.
+    const req = http.get({ host: '127.0.0.1', port, path: LOCK_PATH, timeout: PROBE_MS, agent: false }, res => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (c: string) => { if (body.length < 1024) body += c; });
       res.on('end', () => {
         let got: unknown;
         try { got = (JSON.parse(body) as { lock?: unknown }).lock; } catch { got = undefined; }
-        done(res.statusCode === 200 && got === id ? 'yes' : 'other');
+        done(res.statusCode === 200 && id !== null && got === id ? 'yes' : 'other');
       });
-      res.on('error', () => done('none'));
+      res.on('error', none);
     });
-    req.on('timeout', () => done('none'));
-    req.on('error', () => done('none'));
+    req.on('socket', sock => sock.once('connect', () => { connected = true; }));
+    req.on('timeout', none);
+    req.on('error', none);
   });
 }
 
-/**
- * Whether the lock still belongs to a running LiveMap: its pid runs and, once its port is recorded, the
- * LiveMap there answers with the lock's id, whatever the lock's age (a sleeping laptop's LiveMap answers once
- * it wakes); a program answering with something else took the port after a crash. When nothing answers (a
- * LiveMap shutting down after Ctrl+C, one suspended or still starting, or a crash), the holder's heartbeat
- * decides: recent means held, `LOCK_STALE_MS` old means gone.
- */
+/** Whether the lock still belongs to a running LiveMap: requirements 6 to 9 above. */
 async function held(s: LockState): Promise<boolean> {
   if (s.pid === null || !pidRuns(s.pid)) return false;
   const fresh = Date.now() - s.mtimeMs <= LOCK_STALE_MS;
   if (s.port === null) return fresh;
+  const a = await probe(s.port, s.id);
   // A lock written before locks had ids: something listening on its port is all that can be checked.
-  if (s.id === null) return listening(s.port);
-  const a = await answers(s.port, s.id);
-  return a === 'yes' || (a === 'none' && fresh);
+  if (s.id === null) return a !== 'closed';
+  return a === 'yes' || (a !== 'other' && fresh);
 }
 
 /**
