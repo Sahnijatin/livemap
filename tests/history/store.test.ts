@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { HistoryStore, RECORDED_TYPES } from '../../src/history/store.js';
-import { projectDir } from '../../src/history/paths.js';
+import { projectDir, snapshotsDir } from '../../src/history/paths.js';
 import { applyMessage, emptyState } from '../../src/shared/state.js';
 import type { ProjectState } from '../../src/shared/state.js';
 import type { ServerMessage } from '../../src/shared/protocol.js';
@@ -457,9 +457,27 @@ describe('cap and reads in flight', () => {
     // Over 5 MB of appends: inline flushes happen, the cap check does not.
     for (let i = 0; i < 2700; i++) store.append({ type: 'agentEvent', event: agentEvent(i, 'message', 'x'.repeat(2000)) });
     expect(fs.existsSync(path.join(dir, `events-${runA.id}.jsonl`))).toBe(true);
-    await new Promise(resolve => setImmediate(resolve));
+    // The deferred check also waits for snapshot writes in flight (run B's start snapshot), so poll for it.
+    const end = Date.now() + 5000;
+    while (fs.existsSync(path.join(dir, `events-${runA.id}.jsonl`)) && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 10));
     expect(fs.existsSync(path.join(dir, `events-${runA.id}.jsonl`))).toBe(false);
     await store.close();
+  });
+
+  it('after the cap deletes a run, every snapshot left on disk belongs to a live run', async () => {
+    const dir = projectDir(root, home);
+    const store = await open({ capMb: 1 });
+    await store.startRun(startState('A'));
+    for (let i = 0; i < 300; i++) store.append({ type: 'agentEvent', event: agentEvent(i, 'message', 'x'.repeat(2000)) });
+    await store.startRun(startState('B'));
+    for (let i = 0; i < 2700; i++) store.append({ type: 'agentEvent', event: agentEvent(i, 'message', 'x'.repeat(2000)) });
+    const end = Date.now() + 5000;
+    while (store.info().runs.length > 1 && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 10));
+    await store.close();
+    const runs = store.info().runs;
+    expect(runs).toHaveLength(1);
+    const seqs = fs.readdirSync(snapshotsDir(dir)).map(f => Number.parseInt(f, 10));
+    for (const seq of seqs) expect(runs.some(r => seq >= r.firstSeq && seq <= r.lastSeq)).toBe(true);
   });
 });
 

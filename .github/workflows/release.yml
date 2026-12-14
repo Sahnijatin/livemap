@@ -45,6 +45,14 @@ jobs:
       - run: npm ci
       - run: npm --prefix ui ci
       - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+        env:
+          LIVEMAP_TEST_PREBUILT: '1'
+          LIVEMAP_TIME_SCALE: '3'
+      - run: npm --prefix ui test
+        env:
+          LIVEMAP_TIME_SCALE: '3'
       - run: npm run smoke
 
   publish:

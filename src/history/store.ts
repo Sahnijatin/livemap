@@ -378,7 +378,7 @@ export class HistoryStore {
       this.addSnapshot(seq, gz.length);
     })().catch(e => this.fail(e, 'snapshot'));
     this.snapWrites.add(job);
-    void job.finally(() => this.snapWrites.delete(job));
+    void job.finally(() => { this.snapWrites.delete(job); this.runCapIfDue(); });
   }
 
   private addSnapshot(seq: number, bytes: number): void {
@@ -432,9 +432,12 @@ export class HistoryStore {
     this.capTimer.unref?.();
   }
 
-  /** Enforces the cap when one is due and no read is in flight; otherwise the last read to finish runs it. */
+  /**
+   * Enforces the cap when one is due and no read or snapshot write is in flight; otherwise the last one to finish
+   * runs it. A snapshot still being written when its run is deleted would otherwise land as an orphan file.
+   */
   private runCapIfDue(): void {
-    if (!this.capDue || this.readers > 0) return;
+    if (!this.capDue || this.readers > 0 || this.snapWrites.size > 0) return;
     this.capDue = false;
     this.enforceCap();
   }
