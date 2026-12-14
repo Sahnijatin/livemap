@@ -76,7 +76,14 @@ jobs:
             ui/package-lock.json
       - run: npm ci
       - run: npm --prefix ui ci
+      # Built with NODE_ENV=test, as a build started from vitest is (the unit jobs build without it): the UI and the
+      # export page must still ship production React. The budget, e2e and smoke steps below run on this build too.
       - run: npm run build
+        env:
+          NODE_ENV: test
+      - run: npx vitest run tests/cli.test.ts -t "for production even when NODE_ENV is set"
+        env:
+          LIVEMAP_TEST_PREBUILT: '1'
       - run: npm run docs:check
       # Every shipped package's license is on the allowlist in scripts/notices.mjs.
       - run: npm run licenses:check
