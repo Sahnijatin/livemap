@@ -30,11 +30,16 @@ let memo: { layout: PanelLayout; peek: boolean; dock: StoreState['dock']; v: Dra
 export function drawn(s: StoreState): Drawn {
   const peek = peeking(s);
   if (memo && memo.layout === s.layout && memo.peek === peek && memo.dock === s.dock) return memo.v;
-  const l = shownLayout(s);
-  const { width, vw } = s.dock;
-  const v = { l, fit: fitLayout(l, width, vw), reach: { files: reach(l, 'files', width), inspector: reach(l, 'inspector', width) } };
+  const v = drawnOf(s);
   memo = { layout: s.layout, peek, dock: s.dock, v };
   return v;
+}
+
+/** What drawn returns, without the memo: for a layout that is not stored yet (a drag in progress). */
+export function drawnOf(s: Shown & Pick<StoreState, 'dock'>): Drawn {
+  const l = shownLayout(s);
+  const { width, vw } = s.dock;
+  return { l, fit: fitLayout(l, width, vw), reach: { files: reach(l, 'files', width), inspector: reach(l, 'inspector', width) } };
 }
 
 /** Spread on a closed slide-over below 1080 px: off screen, so out of the tab order and the accessibility tree (React 18 has no `inert` prop). */
