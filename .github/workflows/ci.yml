@@ -91,6 +91,8 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - run: npm run smoke
+      # Scan, worker scan and used-by update budgets on 5,000 generated files (tests/perf.test.ts).
+      - run: npm run test:perf
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
