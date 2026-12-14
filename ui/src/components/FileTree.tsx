@@ -10,7 +10,7 @@ import { latestChange, type SymbolTag } from '../changes';
 import { useLiveRecent } from '../recent';
 import {
   BIG_PROJECT, DIR_BATCH, NO_PATHS, ancestors, editSet as edit, buildTree, cachedTags, chainOpen, closedAbove, dirActivity, dirKey, loadTreeState, moreKey,
-  saveTreeState, visibleItems, type DirState, type Item, type Row,
+  saveTreeState, visibleItems, type DirState, type Item, type Row, type Tree,
 } from '../treeModel';
 import { FileRow } from './FileRow';
 import { DirRow } from './DirRow';
@@ -96,7 +96,9 @@ export function FileTree() {
   const q = filter.trim().toLowerCase();
   const dirLimit = limits.q === q ? limits.byDir : NO_LIMITS;
   const closedNow = filterClosed.q === q ? filterClosed.dirs : NO_PATHS;
-  const { root: tree, layers } = useMemo(() => buildTree(files, q), [files, q]);
+  // A live edit updates the last tree (only the changed files' folders), so unchanged folders keep their objects.
+  const lastTree = useRef<Tree | undefined>(undefined);
+  const { root: tree, layers } = useMemo(() => (lastTree.current = buildTree(files, q, lastTree.current)), [files, q]);
   const fileCount = useMemo(() => Object.keys(files).length, [files]);
   // Big or not is decided once, at the first render with files (App keys the tree by project, so once per project).
   const [bigAt, setBigAt] = useState<boolean | null>(null);
