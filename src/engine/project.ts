@@ -4,6 +4,7 @@ import type { CodeSymbol, FileModel, Mount } from '../shared/types.js';
 import { langOf } from './languages.js';
 import { fileSymbols } from './symbols/index.js';
 import { scriptBlocks } from './symbols/markup.js';
+import { openSymbolPool, workerFile, type SymbolResult } from './symbols/pool.js';
 import { buildIndex, extractImports, indexUpdate, readTsconfigAliases, resolveSpecifier, type FileIndex, type ImportCtx } from './imports.js';
 import { ANALYZERS, analyzeFile, type Analyzer } from './domain/index.js';
 import { createIgnore, insideRoot, parentDir, walk, readForModel, type IgnoreFn, type ReadResult } from './files.js';
@@ -54,6 +55,10 @@ export class ProjectModel {
   private texts = new Map<string, string>();
   /** Last clean-parse symbols per file; null until a file first parses cleanly. */
   private lastGood = new Map<string, CodeSymbol[] | null>();
+  /** Symbols already being extracted by the scan's worker pool, taken by build in scan order. */
+  private prefetched = new Map<string, SymbolResult>();
+  /** The built scan worker (dist/symbols-worker.js), or null to read and parse on the main thread. */
+  private readonly workerFile: string | null;
   private isIgnored: IgnoreFn;
   private ctx: ImportCtx;
   private analyzers: Analyzer[];
@@ -65,8 +70,9 @@ export class ProjectModel {
   /** A deferred update changed the file set; imports need re-resolving (see update). */
   private relinkPending = false;
 
-  constructor(root: string, opts: { limit?: number; analyzers?: Analyzer[] } = {}) {
+  constructor(root: string, opts: { limit?: number; analyzers?: Analyzer[]; workerFile?: string | null } = {}) {
     this.root = root;
+    this.workerFile = opts.workerFile === undefined ? workerFile() : opts.workerFile;
     this.limit = opts.limit ?? 25000;
     this.analyzers = opts.analyzers ?? ANALYZERS;
     this.isIgnored = createIgnore(root);
@@ -99,19 +105,33 @@ export class ProjectModel {
         if (r?.kind === 'text') this.texts.set(rel, r.text);
       }
       this.ctx = this.makeCtx(files);
-      // Reads run READ_AHEAD at a time while files are parsed in order, so progress moves from the start.
+      // Reads run READ_AHEAD at a time while files are built in order, so progress moves from the start. On a
+      // large project the reads, and the parses of what they read, run on workers; builds find symbols ready.
+      const pool = openSymbolPool(files.length, this.workerFile);
       let unreadable = false;
       let done = 0;
-      await this.readEach(files, configs, async (rel, r) => {
-        if (r) {
-          if (r.kind === 'text') this.texts.set(rel, r.text); else this.texts.delete(rel);
-          this.files.set(rel, await this.build(rel, r));
-        } else {
-          this.texts.delete(rel);
-          unreadable = true;
-        }
-        onProgress?.(++done, files.length);
-      });
+      try {
+        const realRoot = pool ? await this.realRoot().catch(() => undefined) : undefined;
+        await this.eachAhead(files, async rel => {
+          if (configs.has(rel)) return configs.get(rel)!;
+          if (!pool) return this.read(rel);
+          const { r, symbols } = await pool.read(this.root, rel, realRoot);
+          if (symbols) this.prefetched.set(rel, symbols);
+          return r;
+        }, async (rel, r) => {
+          if (r) {
+            if (r.kind === 'text') this.texts.set(rel, r.text); else this.texts.delete(rel);
+            this.files.set(rel, await this.build(rel, r));
+          } else {
+            this.texts.delete(rel);
+            unreadable = true;
+          }
+          onProgress?.(++done, files.length);
+        });
+      } finally {
+        this.prefetched.clear();
+        await pool?.close();
+      }
       // A file that vanished or failed to read mid-scan must not stay resolvable as an import.
       if (unreadable) this.relink([]);
     });
@@ -415,7 +435,9 @@ export class ProjectModel {
 
   /** R7: flag only a transition from a clean parse to a failed one, keeping the last good symbols. */
   private async symbolsFor(rel: string, lang: FileModel['lang'], text: string): Promise<{ symbols: CodeSymbol[]; parseError: boolean }> {
-    const { symbols, ok } = await fileSymbols(lang, text, rel);
+    const ahead = this.prefetched.get(rel);
+    this.prefetched.delete(rel);
+    const { symbols, ok } = ahead ?? await fileSymbols(lang, text, rel);
     const good = this.lastGood.get(rel) ?? null;
     if (ok) {
       this.lastGood.set(rel, symbols);

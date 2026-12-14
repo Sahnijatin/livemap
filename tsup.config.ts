@@ -12,6 +12,15 @@ export default defineConfig([
     banner: { js: '#!/usr/bin/env node' },
   },
   {
+    // Symbol extraction worker for large scans (src/engine/symbols/pool.ts), next to cli.js so it finds dist/grammars.
+    entry: { 'symbols-worker': 'src/engine/symbols/worker.ts' },
+    format: ['esm'],
+    target: 'node18',
+    platform: 'node',
+    clean: ['!*/**', '!!(symbols-worker.js*)'],
+    splitting: false,
+  },
+  {
     // Agent hook: one self-contained file (node: built-ins only), run as `node hook.mjs <agent> <event>`.
     entry: { hook: 'src/hook/hook.ts' },
     format: ['esm'],
