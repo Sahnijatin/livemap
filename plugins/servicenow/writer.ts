@@ -3,6 +3,7 @@
  * (0700; Windows uses the profile's permissions), files are written atomically and only when they change,
  * and files a previous pull wrote that this pull did not are removed (a renamed record moves).
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Manifest } from './mirror.js';
@@ -12,8 +13,13 @@ export const SN_DIR = path.join('.livemap', 'sn');
 const LOCAL_IGNORE = '# LiveMap ServiceNow state, not part of the mirror\n*.manifest.json\n*.history.json\n*.state.json\nstate.json\n';
 
 export const snRoot = (projectDir: string): string => path.join(projectDir, SN_DIR);
-export const manifestPath = (root: string, scope: string): string => path.join(root, `${scope}.manifest.json`);
-export const historyPath = (root: string, scope: string): string => path.join(root, `${scope}.history.json`);
+/** A scope name is used in file names, so only plain identifiers (as ServiceNow allows) are accepted. */
+const safeScope = (scope: string): string => {
+  if (!/^[A-Za-z0-9_-]+$/.test(scope)) throw new Error(`Unsafe scope name: ${JSON.stringify(scope)}`);
+  return scope;
+};
+export const manifestPath = (root: string, scope: string): string => path.join(root, `${safeScope(scope)}.manifest.json`);
+export const historyPath = (root: string, scope: string): string => path.join(root, `${safeScope(scope)}.history.json`);
 
 export interface StoredManifest extends Manifest { files: string[] }
 
@@ -29,10 +35,19 @@ function mkdirPrivate(dir: string): void {
 /** Writes `text` to `file` through a temp file in the same folder, unless the file already holds it. */
 function writeIfChanged(file: string, text: string): boolean {
   try { if (fs.readFileSync(file, 'utf8') === text) return false; } catch { /* new file */ }
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text, { mode: 0o600 });
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
   fs.renameSync(tmp, file);
   return true;
+}
+
+/** The absolute path of mirror file `rel`, or null when it would land outside `root`. */
+function insideRoot(root: string, rel: string): string | null {
+  const base = path.resolve(root);
+  const abs = path.resolve(base, ...rel.split('/'));
+  const r = path.relative(base, abs);
+  if (!r || r === '..' || r.startsWith(`..${path.sep}`) || path.isAbsolute(r)) return null;
+  return abs;
 }
 
 export interface WriteResult { written: number; unchanged: number; removed: number; root: string }
@@ -54,7 +69,8 @@ export function writeMirror(root: string, files: Map<string, string>, manifest: 
   let unchanged = 0;
   const dirs = new Set<string>();
   for (const [rel, text] of files) {
-    const abs = path.join(root, ...rel.split('/'));
+    const abs = insideRoot(root, rel);
+    if (!abs) continue;
     const dir = path.dirname(abs);
     if (!dirs.has(dir)) { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); dirs.add(dir); }
     if (writeIfChanged(abs, text)) written++; else unchanged++;
@@ -62,8 +78,10 @@ export function writeMirror(root: string, files: Map<string, string>, manifest: 
   let removed = 0;
   for (const rel of prev?.files ?? []) {
     if (files.has(rel) || !rel.startsWith(`${ns}/`)) continue;
-    try { fs.unlinkSync(path.join(root, ...rel.split('/'))); removed++; } catch { /* already gone */ }
-    pruneEmpty(root, path.dirname(path.join(root, ...rel.split('/'))));
+    const old = insideRoot(root, rel);
+    if (!old) continue;
+    try { fs.unlinkSync(old); removed++; } catch { /* already gone */ }
+    pruneEmpty(root, path.dirname(old));
   }
   if (both.length !== stored.files.length) writeIfChanged(manifestPath(root, ns), `${JSON.stringify(stored, null, 2)}\n`);
   return { written, unchanged, removed, root };
@@ -121,7 +139,7 @@ export interface PollState {
   seen?: { updateXml?: string[]; metadata?: string[]; deleted?: string[] };
   skewMs?: number;
 }
-export const statePath = (root: string, scope: string): string => path.join(root, `${scope}.state.json`);
+export const statePath = (root: string, scope: string): string => path.join(root, `${safeScope(scope)}.state.json`);
 
 /**
  * The poller's state for `scope`, or null when there is none (or it is another scope's). A `state.json` from an

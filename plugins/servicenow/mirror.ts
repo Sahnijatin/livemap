@@ -61,9 +61,9 @@ export const WITHHELD_CLASS = /^(sys_auth_profile|oauth_entity)|_credentials?$|^
 export const SECRET_FIELD = /(password|passwd|passphrase|secret|token|private_?key|api_?key|credential)/i;
 
 /** A record without secret fields (and without a system property's value), keys sorted so a re-pull writes the same bytes. */
-export function clean(r: SnRecord): SnRecord {
+export function clean(r: SnRecord, cls: string | undefined = r.sys_class_name): SnRecord {
   const out: SnRecord = {};
-  const property = r.sys_class_name === 'sys_properties';
+  const property = cls === 'sys_properties';
   for (const k of Object.keys(r).sort()) if (!SECRET_FIELD.test(k) && !(property && k === 'value')) out[k] = r[k];
   return out;
 }
@@ -368,8 +368,8 @@ export function layoutMirror(input: MirrorInput): { files: Map<string, string>; 
       const { r, partial } = rec(row);
       const script = r.script?.trim() ? r.script : undefined;
       const p = script
-        ? put(`workspace/${cls}/${recordSegment(nameOf(r), row.sys_id, '.js')}`, scriptOut({ class: cls, sys_id: row.sys_id, name: nameOf(r), partial: partial || undefined }, script))
-        : put(`workspace/${cls}/${recordSegment(nameOf(r), row.sys_id, '.json')}`, meta(r, partial));
+        ? put(`workspace/${safeSegment(cls, 'sys_class_name')}/${recordSegment(nameOf(r), row.sys_id, '.js')}`, scriptOut({ class: cls, sys_id: row.sys_id, name: nameOf(r), partial: partial || undefined }, script))
+        : put(`workspace/${safeSegment(cls, 'sys_class_name')}/${recordSegment(nameOf(r), row.sys_id, '.json')}`, meta(r, partial));
       note(row, p, partial);
       mark(row.sys_id);
     }
@@ -380,7 +380,7 @@ export function layoutMirror(input: MirrorInput): { files: Map<string, string>; 
       const { r, partial } = rec(row);
       const p = cls === 'sn_aia_agent'
         ? put(`ai_agent/${recordSegment(nameOf(r), row.sys_id)}/meta.json`, meta(r, partial))
-        : put(`ai_agent/${cls}/${recordSegment(nameOf(r), row.sys_id, '.json')}`, meta(r, partial));
+        : put(`ai_agent/${safeSegment(cls, 'sys_class_name')}/${recordSegment(nameOf(r), row.sys_id, '.json')}`, meta(r, partial));
       if (cls === 'sn_aia_agent' && r.instructions) put(p.slice(ns.length + 1).replace(/meta\.json$/, 'instructions.md'), `${r.instructions}\n`);
       note(row, p, partial);
       mark(row.sys_id);
@@ -396,7 +396,7 @@ export function layoutMirror(input: MirrorInput): { files: Map<string, string>; 
       note(row, p, false, { withheld: true });
     } else {
       const { r, partial } = rec(row);
-      const p = put(`other/${cls}/${recordSegment(nameOf(r), row.sys_id, '.json')}`, json({ ...clean(r), ...factFields(facts(row.sys_id)), ...(partial ? { partial: true } : {}) }));
+      const p = put(`other/${cls}/${recordSegment(nameOf(r), row.sys_id, '.json')}`, json({ ...clean(r, row.sys_class_name), ...factFields(facts(row.sys_id)), ...(partial ? { partial: true } : {}) }));
       note(row, p, partial);
     }
     mark(row.sys_id);

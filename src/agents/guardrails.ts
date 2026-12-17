@@ -84,7 +84,8 @@ function pathMatches(pattern: string, rel: string): boolean {
       m = ignore().add(pattern);
       matchers.set(pattern, m);
     }
-    return m.ignores(rel);
+    const clean = path.posix.normalize(rel.replace(/\\/g, '/')).replace(/^(\.\/)+/, '');
+    return m.ignores(clean);
   } catch {
     return false; // a path or pattern the matcher cannot express never matches
   }

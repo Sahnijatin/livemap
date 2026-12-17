@@ -35,5 +35,9 @@
     "vite": "^5.4.21",
     "vite-plugin-singlefile": "2.3.0",
     "vitest": "^2.1.9"
+  },
+  "overrides": {
+    "postcss-selector-parser@^6": "^6.1.5",
+    "semver@^6": "^6.3.2"
   }
 }
